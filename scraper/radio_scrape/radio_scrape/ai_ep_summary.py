@@ -28,7 +28,6 @@ from nltk.tokenize.texttiling import TextTilingTokenizer
 
 import scraper_MySQL
 
-
 # os.environ["TOKENIZERS_PARALLELISM"] = "false" #may be required if multiple threads are unavailable
 audio_directory = f"{os.path.dirname(os.path.realpath(__file__))}/temp_audio/"
 
@@ -47,7 +46,7 @@ def main():
         SELECT `episodes`.`id`, show_id, mp3, showName, source, `host`, lang, source
         FROM episodes  
         LEFT JOIN shows ON `shows`.`id` = `episodes`.`show_id`               
-        WHERE ai_desc is null and source != 'ckut'
+        WHERE ai_desc is null and source != 'ckut' and source != 'cfru'
         AND (lang is null OR lang = 'en')
         ORDER BY `episodes`.`id` DESC
         LIMIT 100
@@ -307,7 +306,7 @@ def reduce_audio_to_voice_only_using_silero(orig_file, voice_only_file):
         onnx=False,
     )
 
-    (get_speech_timestamps, save_audio, read_audio, VADIterator, collect_chunks) = utils
+    get_speech_timestamps, save_audio, read_audio, VADIterator, collect_chunks = utils
     SAMPLING_RATE = 16000
 
     audio = read_audio(orig_file, sampling_rate=SAMPLING_RATE)

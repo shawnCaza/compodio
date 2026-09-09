@@ -3,22 +3,55 @@ import logging
 import os
 import time
 from dataclasses import asdict
+from pathlib import Path
 
 import mysql.connector as mysql
-from dotenv import load_dotenv
+from dotenv import dotenv_values
 
 
 class MySQL:  # ------------------------------------------------------
+    def _connection_config(self):
+        repo_root = Path(__file__).resolve().parents[3]
+        env = {
+            **dotenv_values(repo_root / ".env"),
+            **dotenv_values(repo_root / ".env.local"),
+            **os.environ,
+        }
+
+        port = env.get("DB_PORT") or env.get("DB_LOCAL_PORT") or env.get("DB_DOCKER_PORT")
+        required_config = {
+            "DB_HOST": env.get("DB_HOST"),
+            "DB_USER": env.get("DB_USER"),
+            "DB_PASSWORD": env.get("DB_PASSWORD"),
+            "DB_NAME": env.get("DB_NAME"),
+            "DB_PORT": port,
+        }
+        missing = [key for key, value in required_config.items() if value in (None, "")]
+        if missing:
+            raise RuntimeError(
+                "Missing database configuration: "
+                f"{', '.join(missing)}. Set these in .env or your environment."
+            )
+
+        try:
+            db_port = int(port)
+        except ValueError as exc:
+            raise RuntimeError(f"DB_PORT must be an integer, got {port!r}.") from exc
+
+        return {
+            "host": env.get("DB_HOST"),
+            "user": env.get("DB_USER"),
+            "password": env.get("DB_PASSWORD"),
+            "database": env.get("DB_NAME"),
+            "port": db_port,
+        }
+
     def connect(self):
         logging.getLogger("mysql.connector").setLevel(logging.WARNING)
-        load_dotenv(".env.local", override=True)
+        config = self._connection_config()
 
         conn = mysql.connect(
-            host=os.getenv("DB_HOST"),
-            user=os.getenv("DB_USER"),
-            password=os.getenv("DB_PASSWORD"),
-            database=os.getenv("DB_NAME"),
-            port=os.getenv("DB_PORT"),
+            **config,
             auth_plugin="mysql_native_password",
             use_pure=True,
         )

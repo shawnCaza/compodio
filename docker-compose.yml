@@ -56,6 +56,8 @@ services:
       - DB_PASSWORD=${DB_PASSWORD}
       - DB_PORT=${DB_DOCKER_PORT}
       - DB_NAME=${DB_NAME}
+      - RSS_GA_MEASUREMENT_ID=${RSS_GA_MEASUREMENT_ID}
+      - RSS_GA_API_SECRET=${RSS_GA_API_SECRET}
 
   # MySQL Database
   db:

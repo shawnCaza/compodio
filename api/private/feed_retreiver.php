@@ -1,37 +1,40 @@
 <?php
+
 header('Content-type: application/rss+xml; charset=utf-8');
 // echo '<?xml-stylesheet type="text/css" href="/podcasting/includes/style/rss-style.css"
 
-function mysql2date( $format, $date, $useGMT = false, $compensate_for_delay_to_server_sync = false ) {
+function mysql2date($format, $date, $useGMT = false, $compensate_for_delay_to_server_sync = false)
+{
     // Adapted from WP - https://developer.wordpress.org/reference/functions/mysql2date/
-	if ( empty( $date ) ) {
-		return false;
-	}
+    if (empty($date)) {
+        return false;
+    }
 
-	$datetime = date_create( $date, new DateTimeZone('America/Toronto') );
+    $datetime = date_create($date, new DateTimeZone('America/Toronto'));
 
-	if ( false === $datetime ) {
-		return false;
-	}
-    if($useGMT){
+    if (false === $datetime) {
+        return false;
+    }
+    if ($useGMT) {
         $datetime->setTimezone(new DateTimeZone('GMT'));
     }
-    if($compensate_for_delay_to_server_sync){
+    if ($compensate_for_delay_to_server_sync) {
         $datetime->modify('+ 1 hour');
     }
-	return $datetime->format( $format );
+    return $datetime->format($format);
 }
 
-function get_human_date($date) {
+function get_human_date($date)
+{
     // format date to "Sept 1, 2020 9AM"
-    $human_date = mysql2date( 'M j, Y', $date, false );
+    $human_date = mysql2date('M j, Y', $date, false);
     return $human_date;
 }
 
-if (isset($_GET['id'])){
-    require_once(PRIVATE_PATH .'/feed_queries.php');
+if (isset($_GET['id'])) {
+    require_once(PRIVATE_PATH . '/feed_queries.php');
     $show_id = $_GET['id'];
-   
+
     $show = get_show_by_id($show_id);
     $episodes = get_eps_by_show_id($show_id);
     $encoded_show_link = rawurlencode($show['internal_link']);
@@ -39,15 +42,18 @@ if (isset($_GET['id'])){
     $host = htmlentities($show['host'], ENT_XML1, 'UTF-8');
     $show_name = htmlentities($show['showName'], ENT_XML1, 'UTF-8');
 
+    require_once(PRIVATE_PATH . '/google_analyitics_feed_tracking.php');
+    trackFeedRequest($show_name, $_SERVER['HTTP_USER_AGENT'], $_SERVER['REMOTE_ADDR']);
+
     // use last episode for eTag headers
     $newest_ep = end($episodes);
-    $newest_ep_modified = mysql2date( 'D, d M Y H:i:s -0000', $newest_ep['modified'], true, true );
+    $newest_ep_modified = mysql2date('D, d M Y H:i:s -0000', $newest_ep['modified'], true, true);
     $newest_file_size = $newest_ep['file_size'];
     $etag = '"' . $newest_ep_modified . '-' . $newest_file_size . '"';
     header("Etag: {$etag}");
-    header("Last-Modified: {$newest_ep_modified}"); 
+    header("Last-Modified: {$newest_ep_modified}");
 
-    
+
 
 
     // channel details
@@ -66,48 +72,46 @@ if (isset($_GET['id'])){
                 <itunes:email>{$show['email']}</itunes:email>
             </itunes:owner>
             <itunes:image href='{$show['img']}'></itunes:image>";
-    
+
     $current_ep_idx = 0;
     $current_ep_part = 0;
     $previous_ep_date = null;
     $num_eps = count($episodes);
 
-    foreach($episodes as $ep) {
+    foreach ($episodes as $ep) {
         $ep_date_est_string = $ep['ep_date'];
-        $ep_date = mysql2date( 'D, d M Y H:i:s +0000', $ep_date_est_string, true); 
+        $ep_date = mysql2date('D, d M Y H:i:s +0000', $ep_date_est_string, true);
         // format date to "Sept 1, 2020 9AM"
         $ep_human_date = get_human_date($ep_date_est_string);
-        $ep_human_date_with_hour = mysql2date( 'gA M j, Y', $ep_date_est_string );
+        $ep_human_date_with_hour = mysql2date('gA M j, Y', $ep_date_est_string);
 
 
         // CFRU is an example of a site where 1 episode may have multiple mp3 files since they post everything in 1 hour segments and some shows are longer than 1 hour. For cases like this let's check for eps where $ep_date has the same year, month, and day as $previous_ep_date and specify part numbers.
-        if ( $current_ep_idx > 0 && $ep_human_date == get_human_date($episodes[$current_ep_idx - 1]['ep_date'])) {
+        if ($current_ep_idx > 0 && $ep_human_date == get_human_date($episodes[$current_ep_idx - 1]['ep_date'])) {
             // Previous ep matches
             $current_ep_part++;
-        
-        } elseif ( $current_ep_idx < $num_eps - 1 && $ep_human_date == get_human_date($episodes[$current_ep_idx + 1]['ep_date']) ) {
+        } elseif ($current_ep_idx < $num_eps - 1 && $ep_human_date == get_human_date($episodes[$current_ep_idx + 1]['ep_date'])) {
             //the next episode is a duplicate 
             $current_ep_part = 1;
         } else {
             $current_ep_part = 0;
         }
-        
-        if($current_ep_part > 0) {
-            $ep_title= $ep_human_date_with_hour;
-        }
-        else {
-            $ep_title= $ep_human_date;
+
+        if ($current_ep_part > 0) {
+            $ep_title = $ep_human_date_with_hour;
+        } else {
+            $ep_title = $ep_human_date;
         }
 
         $ai_disclaimer = "[*** This description was auto-generated using AI. It's guaranteed to be *incorrect* on some level. We hope it's more useful than harmful. ***]";
-        
+
         $ep_summary = (!empty($ep['ai_desc'])) ? "<br/><br/>" . nl2br(htmlentities($ep['ai_desc'], ENT_XML1, 'UTF-8')) . "<br/><br/>" .  $ai_disclaimer : '';
 
         $ep_desc = "{$show_name} for {$ep_title}{$ep_summary}";
 
         // Need to encode link to be valid XML. Also need to maintain the slashes and colon in the link for it the link to work
         // $encoded_mp3_link = str_replace("%3A",":", implode('/', array_map('rawurlencode', explode('/', $ep['mp3_link']))));
-        $encoded_mp3_link = str_replace("%3A",":", implode('/', array_map('rawurlencode', explode('/', $ep['mp3']))));
+        $encoded_mp3_link = str_replace("%3A", ":", implode('/', array_map('rawurlencode', explode('/', $ep['mp3']))));
         echo "<item>
                 <title>{$ep_title}</title>
                 <enclosure url='{$encoded_mp3_link}' length='{$ep['file_size']}' type='audio/mpeg'></enclosure>
@@ -124,7 +128,4 @@ if (isset($_GET['id'])){
 
     echo "</channel>
     </rss>";
-
 }
-
-?>  

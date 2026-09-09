@@ -1,0 +1,30 @@
+# Protect .htaccess itself from being served
+<Files .htaccess>
+Order allow,deny
+Deny from all
+</Files>
+
+# Set your environment variables
+SetEnv RSS_GA_MEASUREMENT_ID G-xxxxxxxxxx
+SetEnv RSS_GA_API_SECRET your-secret-here
+SetEnv DB_SERVER localhost
+SetEnv DB_USER your_db_user
+SetEnv DB_PASS your_db_password
+SetEnv DB_NAME your_db_name
+
+#ErrorDocument 404 /404
+
+<IfModule mod_rewrite.c>
+RewriteEngine On
+
+RewriteBase /public/
+
+RewriteRule ^index\.php$ - [R,L]
+RewriteRule ^$ index.php [L]
+
+RewriteCond %{REQUEST_FILENAME} !-f
+RewriteCond %{REQUEST_FILENAME} !-d
+
+RewriteRule ^feed/([0-9]+)/([\+-_\w]+)$ index.php?id=$1&slug=$2 [QSA,L,NC]
+
+</IfModule>

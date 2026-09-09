@@ -318,6 +318,18 @@ class TagShows:
             "set",
             "team",
             "airing",
+            "rebroadcast",
+            "waves",
+            "include",
+            "studio",
+            "martin",
+            "states",
+            "serving",
+            "celebration",
+            "mitchell",
+            "3fm",
+            "canadas",
+            "hes",
         ]
         stop_words = ENGLISH_STOP_WORDS.union(curated_unwanted_keywords)
         stop_words = FRENCH_STOP_WORDS.union(stop_words)
@@ -440,6 +452,7 @@ class TagShows:
             .replace("take action", "activism")
             .replace("the environment", "environmental")
             .replace("womens", "women")
+            .replace("cultural awareness", "culturalAwareness")
         )
 
     #
