@@ -87,31 +87,25 @@ class MySQL:  # ------------------------------------------------------
         print(cursor.rowcount, "Record inserted successfully")
 
     def insert_episode(self, episode):
-        # connect to MySQL
         conn, cursor = self.connect()
-
-        self.use_compodio_DB(cursor)
-
-        query = """INSERT INTO episodes (show_id, ep_date, mp3, file_size) VALUES (%s, %s, %s, %s)"""
-        cursor.execute(
-            query,
-            (
-                episode["show_id"],
-                episode["ep_date"],
-                episode["mp3"],
-                episode["file_size"],
-            ),
-        )
-
         try:
-            conn.commit()
-        except:
-            print(
-                cursor.statement,
+            self.use_compodio_DB(cursor)
+            query = """INSERT INTO episodes (show_id, ep_date, mp3, file_size)
+                       VALUES (%s, %s, %s, %s)
+                       ON DUPLICATE KEY UPDATE id = id"""
+            cursor.execute(
+                query,
+                (
+                    episode["show_id"],
+                    episode["ep_date"],
+                    episode["mp3"],
+                    episode["file_size"],
+                ),
             )
-
-        time.sleep(0.2)
-        self.close(cursor, conn)
+            conn.commit()
+            time.sleep(0.2)
+        finally:
+            self.close(cursor, conn)
 
     # ------------------------------------------------------
 
@@ -275,6 +269,30 @@ class MySQL:  # ------------------------------------------------------
         cursor.execute("""select `id`, `showName`, `desc` from shows""")
 
         return cursor.fetchall()
+
+    def get_show_names_from_other_sources(self, source):
+        conn, cursor = self.connect()
+        try:
+            self.use_compodio_DB(cursor)
+            cursor.execute("SELECT showName FROM shows WHERE source <> %s", (source,))
+            return cursor.fetchall()
+        finally:
+            self.close(cursor, conn)
+
+    def get_episode_dates_by_source(self, source):
+        conn, cursor = self.connect()
+        try:
+            self.use_compodio_DB(cursor)
+            cursor.execute(
+                """SELECT episodes.show_id, episodes.ep_date
+                   FROM episodes
+                   JOIN shows ON shows.id = episodes.show_id
+                   WHERE shows.source = %s""",
+                (source,),
+            )
+            return cursor.fetchall()
+        finally:
+            self.close(cursor, conn)
 
     def get_newest_ep_by_source(self, source):
         # connect to MySQL

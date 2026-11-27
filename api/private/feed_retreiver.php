@@ -37,10 +37,12 @@ if (isset($_GET['id'])) {
 
     $show = get_show_by_id($show_id);
     $episodes = get_eps_by_show_id($show_id);
-    $encoded_show_link = rawurlencode($show['internal_link']);
+    $encoded_show_link = htmlspecialchars($show['internal_link'], ENT_QUOTES | ENT_XML1, 'UTF-8');
     $show_desc = htmlentities($show['desc'], ENT_XML1, 'UTF-8');
-    $host = htmlentities($show['host'], ENT_XML1, 'UTF-8');
+    $host = htmlentities($show['host'] ?? '', ENT_XML1, 'UTF-8');
     $show_name = htmlentities($show['showName'], ENT_XML1, 'UTF-8');
+    $show_email = htmlspecialchars($show['email'] ?? '', ENT_QUOTES | ENT_XML1, 'UTF-8');
+    $show_image = htmlspecialchars($show['img'] ?? '', ENT_QUOTES | ENT_XML1, 'UTF-8');
 
     require_once(PRIVATE_PATH . '/google_analyitics_feed_tracking.php');
     trackFeedRequest($show_name, $_SERVER['HTTP_USER_AGENT'], $_SERVER['REMOTE_ADDR']);
@@ -69,9 +71,11 @@ if (isset($_GET['id'])) {
             
             <itunes:owner>
                 <itunes:name>{$show['source']}</itunes:name>
-                <itunes:email>{$show['email']}</itunes:email>
-            </itunes:owner>
-            <itunes:image href='{$show['img']}'></itunes:image>";
+                <itunes:email>{$show_email}</itunes:email>
+            </itunes:owner>";
+    if ($show_image !== '') {
+        echo "<itunes:image href='{$show_image}'></itunes:image>";
+    }
 
     $current_ep_idx = 0;
     $current_ep_part = 0;
@@ -109,9 +113,12 @@ if (isset($_GET['id'])) {
 
         $ep_desc = "{$show_name} for {$ep_title}{$ep_summary}";
 
-        // Need to encode link to be valid XML. Also need to maintain the slashes and colon in the link for it the link to work
-        // $encoded_mp3_link = str_replace("%3A",":", implode('/', array_map('rawurlencode', explode('/', $ep['mp3_link']))));
-        $encoded_mp3_link = str_replace("%3A", ":", implode('/', array_map('rawurlencode', explode('/', $ep['mp3']))));
+        // CJLO URLs are already encoded and can include query parameters.
+        $mp3_url = $ep['mp3'];
+        if ($show['source'] !== 'cjlo') {
+            $mp3_url = str_replace("%3A", ":", implode('/', array_map('rawurlencode', explode('/', $mp3_url))));
+        }
+        $encoded_mp3_link = htmlspecialchars($mp3_url, ENT_QUOTES | ENT_XML1, 'UTF-8');
         echo "<item>
                 <title>{$ep_title}</title>
                 <enclosure url='{$encoded_mp3_link}' length='{$ep['file_size']}' type='audio/mpeg'></enclosure>

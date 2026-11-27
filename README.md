@@ -70,6 +70,16 @@ Using docker is recommended to simplify development setup.
    docker-compose down
    ```
 
+### CJLO archive
+
+Run the CJLO scraper against the local Compose database with:
+
+```bash
+docker compose exec scraper python -m radio_scrape.radio_scrape.spiders.show_scrape_sequencer --cjlo-only
+```
+
+The scraper discovers shows from CJLO's station-wide episode archive. It imports recordings with playable MP3 links and skips shows whose normalized titles match another station in Compodio. Shows with their own podcasts are eligible, and the separate external-feed lookup can attach those links. CJLO requests are spaced at least 10 seconds apart, so the first archive import can take several hours. Running the sequencer without `--cjlo-only` updates all supported stations.
+
 ### Notes
 
 - All SQL files in the `db` folder will be executed on database startup. This seeds the database with sample data.
