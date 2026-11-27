@@ -11,7 +11,7 @@ services:
         if [ ! -f /images/.initialized ]; then
           echo 'Downloading sample images...' &&
           wget -O /tmp/sample_images.tar.gz https://images.compodio.com/sample_show_images.tar.gz &&
-          mkdir /images/shows &&
+          mkdir -p /images/shows &&
           tar -xzf /tmp/sample_images.tar.gz -C /images/shows &&
           rm /tmp/sample_images.tar.gz &&
           touch /images/.initialized &&
@@ -61,12 +61,13 @@ services:
 
   # MySQL Database
   db:
-    image: mysql:8.0
+    build:
+      context: ./db
     ports:
       - "${DB_LOCAL_PORT}:${DB_DOCKER_PORT}"
     volumes:
       - mysql_data:/var/lib/mysql
-      - ./db:/docker-entrypoint-initdb.d
+      - ./db:/seed-data:ro
     environment:
       - MYSQL_TCP_PORT=${DB_DOCKER_PORT}
       - MYSQL_ROOT_PASSWORD=${DB_PASSWORD}

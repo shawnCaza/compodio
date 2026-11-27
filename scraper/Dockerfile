@@ -19,8 +19,11 @@ RUN apt-get update && \
 
 # Copy requirements
 COPY pyproject.toml .
-# Install dependencies 
-RUN pip install -e .
+# The pinned Whisper revision still imports pkg_resources while building.
+# Newer setuptools releases removed it, so use the last compatible series and
+# reuse that environment instead of pip's temporary isolated build environment.
+RUN pip install --no-cache-dir "setuptools<81" wheel && \
+    pip install --no-cache-dir --no-build-isolation -e .
 
 # Copy application code
 COPY . .
