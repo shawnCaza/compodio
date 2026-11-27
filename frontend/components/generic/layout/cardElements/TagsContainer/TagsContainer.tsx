@@ -35,7 +35,7 @@ function TagsContainer ({currentTagIds, maxTags=null, rounded_corners=false}:Tag
           <div className={`${styles.tagContainer} ${rounded_corners ? styles.rounded : ''}`}>
                 {currentTags && currentTags.map((currentTag) =>
                 
-                    <Link href={`/tags/${currentTag.tag}`} className={styles.tag} key={currentTag.id}>
+                    <Link href={`/tags/${encodeURIComponent(currentTag.tag)}`} className={styles.tag} key={currentTag.id}>
                       
                           #{currentTag.tag}
                       

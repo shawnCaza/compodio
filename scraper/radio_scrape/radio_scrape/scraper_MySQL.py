@@ -177,62 +177,65 @@ class MySQL:  # ------------------------------------------------------
         self.close(cursor, conn)
 
     # ---------------------------------------------------------
-    def insert_all_tags(self, data_for_db, keywords_only: list):
+    def replace_show_tags(self, cursor, tags, assignments):
+        """Reconcile the generated tags using the caller's transaction."""
 
-        query = """INSERT INTO all_tags (`tag`, `freq`)
-                VALUES (%s, %s) as new
-                ON DUPLICATE KEY UPDATE
-                `tag` = new.`tag`, `freq` = new.`freq`;
-                """
+        cursor.execute("SELECT id, tag, freq FROM all_tags")
+        existing_tags = {row["tag"]: row for row in cursor.fetchall()}
+        new_tags = [(tag, freq) for tag, freq in tags.items() if tag not in existing_tags]
+        if new_tags:
+            cursor.executemany("INSERT INTO all_tags (tag, freq) VALUES (%s, %s)", new_tags)
 
-        # connect to MySQL
-        conn, cursor = self.connect()
+        changed_tags = [
+            (freq, existing_tags[tag]["id"])
+            for tag, freq in tags.items()
+            if tag in existing_tags and freq != existing_tags[tag]["freq"]
+        ]
+        if changed_tags:
+            cursor.executemany("UPDATE all_tags SET freq = %s WHERE id = %s", changed_tags)
 
-        self.use_compodio_DB(cursor)
+        cursor.execute("SELECT id, tag FROM all_tags")
+        tag_ids = {row["tag"]: row["id"] for row in cursor.fetchall()}
+        desired = {
+            (show_id, tag_ids[tag]): freq for (show_id, tag), freq in assignments.items()
+        }
+        cursor.execute("SELECT id, show_id, tag_id, frequency FROM show_tags")
+        existing_rows = cursor.fetchall()
+        existing_assignments = {
+            (row["show_id"], row["tag_id"]): row for row in existing_rows
+        }
+        outdated = [
+            row["id"] for row in existing_rows
+            if (row["show_id"], row["tag_id"]) not in desired
+        ]
+        self._delete_tag_rows(cursor, "show_tags", outdated)
 
-        cursor.executemany(query, data_for_db)
-        conn.commit()
-        print(cursor.rowcount, "Records inserted successfully")
+        changed_assignments = [
+            (show_id, tag_id, freq)
+            for (show_id, tag_id), freq in desired.items()
+            if (show_id, tag_id) not in existing_assignments
+            or freq != existing_assignments[(show_id, tag_id)]["frequency"]
+        ]
+        if changed_assignments:
+            cursor.executemany(
+                """INSERT INTO show_tags (show_id, tag_id, frequency)
+                   VALUES (%s, %s, %s) AS new
+                   ON DUPLICATE KEY UPDATE frequency = new.frequency""",
+                changed_assignments,
+            )
 
-        # remove record from all_tags if it is not in keywords_only
-        query = f"""DELETE FROM all_tags WHERE tag NOT IN ('{"', '".join(keywords_only)}')"""
-        print(query)
-        cursor.execute(query)
-        conn.commit()
-        print(cursor.rowcount, "Records deleted successfully")
+        self._delete_tag_rows(
+            cursor, "all_tags", [row["id"] for tag, row in existing_tags.items() if tag not in tags]
+        )
 
-    # ---------------------------------------------------------
-
-    def insert_show_tags(self, data_for_db):
-
-        query = """INSERT INTO show_tags (`show_id`, `tag_id`, `frequency`)
-                VALUES (%s, %s, %s) as new
-                ON DUPLICATE KEY UPDATE
-                `frequency` = new.`frequency`;
-                """
-
-        # connect to MySQL
-        conn, cursor = self.connect()
-
-        self.use_compodio_DB(cursor)
-
-        cursor.executemany(query, data_for_db)
-        conn.commit()
-        print(cursor.rowcount, "Records inserted successfully")
+    @staticmethod
+    def _delete_tag_rows(cursor, table, ids):
+        for offset in range(0, len(ids), 1000):
+            batch = ids[offset:offset + 1000]
+            placeholders = ", ".join(["%s"] * len(batch))
+            cursor.execute(f"DELETE FROM {table} WHERE id IN ({placeholders})", batch)
 
     # ------------------------------------------------------
-
-    def get_all_tags(self):
-        # connect to MySQL
-        conn, cursor = self.connect()
-        self.use_compodio_DB(cursor)
-        # select data
-        cursor.execute(f"""select * from all_tags""")
-
-        return cursor.fetchall()
-
-    # ------------------------------------------------------
-
     def get_shows_by_source(self, source):
         # connect to MySQL
         conn, cursor = self.connect()
@@ -261,13 +264,13 @@ class MySQL:  # ------------------------------------------------------
 
     # ------------------------------------------------------
 
-    def get_show_descriptions(self):
-        # connect to MySQL
-        conn, cursor = self.connect()
-        self.use_compodio_DB(cursor)
-        # select data
-        cursor.execute("""select `id`, `showName`, `desc` from shows""")
-
+    def get_show_descriptions(self, cursor):
+        cursor.execute(
+            """SELECT s.id, s.showName, s.source, s.`desc`
+               FROM shows s
+               WHERE EXISTS (SELECT 1 FROM episodes e WHERE e.show_id = s.id)
+               ORDER BY s.id"""
+        )
         return cursor.fetchall()
 
     def get_show_names_from_other_sources(self, source):
@@ -341,29 +344,6 @@ class MySQL:  # ------------------------------------------------------
         time.sleep(0.2)
         self.close(cursor, conn)
 
-    def remove_outdated_show_tags(self, show_id, tag_ids):
-        # connect to MySQL
-        conn, cursor = self.connect()
-        self.use_compodio_DB(cursor)
-
-        query = f"""delete from show_tags where show_id = {show_id} and `tag_id` not in ({','.join(str(id) for id in tag_ids)})"""
-        print("query", query)
-
-        cursor.execute(
-            query,
-        )
-
-        try:
-            conn.commit()
-        except:
-            print(
-                cursor.statement,
-            )
-
-        time.sleep(0.2)
-        self.close(cursor, conn)
-
-    # ------------------------------------------------------
     def get_show_images(self):
 
         show_images = self.get_query(

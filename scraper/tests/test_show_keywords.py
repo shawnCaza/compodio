@@ -1,0 +1,53 @@
+import unittest
+
+from radio_scrape.radio_scrape.show_keywords import collect_tags
+
+
+def tagged(descriptions, preview=False):
+    shows = [{"id": show_id, "desc": desc} for show_id, desc in enumerate(descriptions, 1)]
+    return collect_tags(shows, include_suggestions=preview)
+
+
+class ShowKeywordsTests(unittest.TestCase):
+    def test_reviewed_phrases_take_precedence_over_their_words(self):
+        tags, assignments, _ = tagged([
+            "Current affairs. Current affairs. Current releases.",
+            "Current affairs. Current releases.",
+            "Current affairs.",
+            "Current releases.",
+            "Public policy. Public policy. Public policy.",
+        ])
+        self.assertEqual(tags["current affairs"], 4)
+        self.assertEqual(assignments[1, "current affairs"], 2)
+        self.assertEqual(assignments[1, "current"], 1)
+        self.assertNotIn((3, "current"), assignments)
+        self.assertNotIn("affairs", tags)
+        self.assertNotIn("public policy", tags)
+
+    def test_reviewed_variants_share_a_tag(self):
+        tags, _, _ = tagged([
+            "A hidden gem. Old-school.",
+            "Hidden gems. Old school.",
+            "Hidden gems. Old school.",
+        ])
+        self.assertEqual(tags, {"hidden gems": 3, "old school": 3})
+
+    def test_cleans_boilerplate_at_word_boundaries_and_keeps_variety(self):
+        tags, _, _ = tagged([
+            "<p>(Airs the first of every two weeks) Mayan variety.</p> "
+            "CJLO 1690am. TBD. Email radio@domain.test, https://example.com/path. "
+            "Genres, various, latest, Hip-Hop."
+        ] * 3)
+        self.assertEqual(tags, {"hiphop": 3, "mayan": 3, "variety": 3})
+
+    def test_discovers_phrases_for_review_without_publishing_them(self):
+        descriptions = [
+            "Mystery jazz archives. Mystery jazz archives. Ghost stories.",
+            "Mystery jazz archives. Ghost stories.",
+            "Mystery jazz archives. Ghost. Stories.",
+        ]
+        tags, assignments, suggestions = tagged(descriptions, preview=True)
+        self.assertEqual(suggestions["mystery jazz archives"], {1, 2, 3})
+        self.assertNotIn("mystery jazz archives", tags)
+        self.assertNotIn("ghost stories", suggestions)
+        self.assertEqual(tagged(descriptions), (tags, assignments, {}))

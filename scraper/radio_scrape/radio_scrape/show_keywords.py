@@ -1,511 +1,264 @@
-from time import time
-from pprint import pprint
+"""Generate browse tags from the descriptions of shows that have episodes."""
 
-from sklearn.feature_extraction.text import (
-    TfidfVectorizer,
-    CountVectorizer,
-    ENGLISH_STOP_WORDS,
-)
+import argparse
+from collections import Counter, defaultdict
+from contextlib import closing
+from html import unescape
+import json
+import re
+import unicodedata
+
+from sklearn.feature_extraction.text import ENGLISH_STOP_WORDS
 from spacy.lang.fr.stop_words import STOP_WORDS as FRENCH_STOP_WORDS
-from sklearn.decomposition import NMF, MiniBatchNMF, LatentDirichletAllocation
 
-from scraper_MySQL import MySQL
+if __package__:
+    from .scraper_MySQL import MySQL
+else:
+    from scraper_MySQL import MySQL
 
 
-class TagShows:
+MIN_SHOWS = 3
+MAX_TAG_LENGTH = 50  # all_tags.tag
+REVIEWED_PHRASES = {
+    "current affairs": "current affairs",
+    "current events": "current events",
+    "public affairs": "public affairs",
+    "public policy": "public policy",
+    "old school": "old school",
+    "hidden gem": "hidden gems",
+    "hidden gems": "hidden gems",
+    "local artist": "local artists",
+    "local artists": "local artists",
+    "local music": "local music",
+    "local news": "local news",
+}
 
-    def __init__(self):
+# Keep existing tag names for these established aliases.
+ALIASES = {
+    "activist": "activism",
+    "activists": "activism",
+    "cultural awareness": "culturalawareness",
+    "deep dive": "deepdive",
+    "free form": "freeform",
+    "free-form": "freeform",
+    "free-jazz": "freejazz jazz",
+    "green screen": "",
+    "grooves": "groove",
+    "guelphs": "guelph",
+    "hip hop": "hiphop",
+    "hip-hop": "hiphop",
+    "interviewing": "interview",
+    "latin america": "latinamerica",
+    "montreals": "montreal",
+    "performances": "performance",
+    "r & b": "rhythmandblues",
+    "r&b": "rhythmandblues",
+    "rarities": "rare",
+    "singer songwriters": "singersongwriters",
+    "singer-songwriters": "singersongwriters",
+    "south africa": "southafrica",
+    "south america": "southamerica",
+    "south asia": "southasia",
+    "south asian": "southasia",
+    "southeast asia": "southeastasia",
+    "spoken word": "spokenword",
+    "spoken-word": "spokenword",
+    "students": "student",
+    "take action": "activism",
+    "the environment": "environmental",
+    "womens": "women",
+}
 
-        self.get_shows()
+CURATED_STOP_WORDS = """
+1 10 11 12 2 20 3 3fm 4 5 50 5fm 6 7 8 85 89 9 93 aim air aired airing airs airwaves am art artist
+artists audio based best better big bought breakfast bring brings broadcast broadcasted
+broadcasters broadcasting broadcasts brought ca campus canada canadas celebrating celebration cfru
+cfrus city ciut ciuts cjlo cjlos ckut ckuts collection collectivelyhosted com come coming concept
+connect contact content context covering culture daily day days decades dedicated deep description
+dose downtown dreaming early ears email emphasis en end english episode established expect
+experience explore face facebook favourite feature featured features featuring fm focus forever
+format forward founded friday fund general generally genre genres global gmail goal going good
+great guaranteed happen happening hear heard help hes highlights history hits home host hosted
+hosts hottest hour hours http https ill include includes including instagram interspersed
+introduction involved john join journey june just know known la late latest left lens let light
+like listen listener listeners listening ll longest look love make martin member members merrier
+middle midnight mitchell monday month monthly morning movie music musical near necessary need new
+night noon october onehour online open past people performers place play played playing plays pm
+podcast point pot present presented presenting prime produced program provides radio really
+rebroadcast recorded region reintroduction related released releases rich right roll room round
+running saturday scene school self serving set sets share show showcase showcasing shows song
+sonic soon sorts sound soundcloud sounds soundtrack sources special start started states station
+stations studio sunday takes taking talent tbd team theme thing things thursday thursdays time
+today todays topics tracks tuesday tune tunes twitter various ve want waves way wednesday week
+weekend weekly weeks welcome weve whats wide working www year years youll youve
+""".split()
 
-        self.corpus = [
-            self.process_corpus_item(show["desc"])
-            for show in self.shows
-            if show["desc"]
-        ]
+BOILERPLATE = re.compile(
+    r"(?ix)"
+    r"\b(?:https?://|www\.)[^\s<>]+"
+    r"|\b[\w.+-]+@[\w.-]+\.[a-z]{2,}\b"
+    r"|\[\s*email\s+protected\s*\]"
+    r"|\(\s*(?:re)?airs?\b[^()\n]*\)"
+    r"|\b(?:re)?airs?\s+(?:the\s+(?:first|second)\s+of\s+)?every\s+"
+    r"(?:other\s+|two\s+)?(?:weeks?|mondays?|tuesdays?|wednesdays?|thursdays?|"
+    r"fridays?|saturdays?|sundays?)\b"
+    r"|\b\d{1,2}(?::\d{2})?\s*[ap]m\b"
+    r"|\b\d{2,4}(?:\.\d+)?\s*(?:am|fm)\b"
+    r"|\b(?:cfrus?|cfros?|ciuts?|cjlos?|ckuts?|wmbrs?|wwozs?|tbd)\b"
+)
+MARKUP = re.compile(r"<(?:/?(?:p|div|li)\b|br\b)[^>]*>|<[^>]+>", re.IGNORECASE)
+ALIAS_PATTERN = re.compile(r"\b(?:" + "|".join(map(re.escape, ALIASES)) + r")\b")
+TOKEN = re.compile(r"[^\W_]{2,}")
+SEGMENT = re.compile(r"[.!?;:\n,()/\[\]–—]+")
+HYPHENATED_COMPOUND = re.compile(r"(?<=\w)-(?=\w)")
+MONTHS = (
+    "january february march april may june july august september october november december "
+    "mondays tuesdays wednesdays thursdays fridays saturdays sundays selection"
+).split()
 
-        self.create_count_vect()
 
-    def get_shows(self):
-        """retrieves show data from DB"""
+def normalized(text):
+    text = unicodedata.normalize("NFKD", text.casefold())
+    return "".join(char for char in text if not unicodedata.combining(char))
 
-        mySQL = MySQL()
-        self.shows = mySQL.get_show_descriptions()
 
-    def get_all_tags(self):
-        """retrieves all from all_tags table in DB"""
+STOP_WORDS = {
+    normalized(word).replace("'", "").replace("’", "")
+    for word in ENGLISH_STOP_WORDS.union(FRENCH_STOP_WORDS, CURATED_STOP_WORDS, MONTHS)
+}
+REVIEWED_HYPHENS = re.compile(
+    r"\b(" + "|".join(re.escape(phrase.replace(" ", "-")) for phrase in REVIEWED_PHRASES) + r")\b"
+)
 
-        mySQL = MySQL()
-        self.all_tags = mySQL.get_all_tags()
 
-    def create_count_vect(self):
-        """creates a countVectorizer from the corpus"""
+def description_segments(description):
+    text = normalized(unescape(description or ""))
+    text = MARKUP.sub(lambda match: "\n" if re.match(r"</?(?:p|div|li|br)\b", match[0]) else "", text)
+    text = text.replace("’", "'").replace("‑", "-")
+    text = BOILERPLATE.sub("\n", text)
+    text = text.replace("'", "")
+    text = ALIAS_PATTERN.sub(lambda match: ALIASES[match[0]] or "\n", text)
+    text = REVIEWED_HYPHENS.sub(lambda match: match[0].replace("-", " "), text)
+    # Preserve legacy tags for other hyphenated words, such as post-rock.
+    text = HYPHENATED_COMPOUND.sub("", text)
+    for segment in SEGMENT.split(text):
+        tokens = re.findall(r"[^\W_]+", segment)
+        if tokens:
+            yield tokens
 
-        # We don't want common english words or others from our curated list to be used as keywords
-        curated_unwanted_keywords = [
-            "focus",
-            "light",
-            "deep",
-            "city",
-            "tracks",
-            "air",
-            "experience",
-            "releases",
-            "friday",
-            "sets",
-            "past",
-            "share",
-            "tunes",
-            "saturday",
-            "help",
-            "just",
-            "john",
-            "collection",
-            "hours",
-            "listeners",
-            "happening",
-            "broadcast",
-            "special",
-            "room",
-            "sonic",
-            "good",
-            "years",
-            "89",
-            "introduction",
-            "reintroduction",
-            "context",
-            "forever",
-            "la",
-            "hear",
-            "hottest",
-            "guaranteed",
-            "produced",
-            "longest",
-            "running",
-            "left",
-            "make",
-            "merrier",
-            "pot",
-            "scene",
-            "culture",
-            "featuring",
-            "ll",
-            "content",
-            "dreaming",
-            "middle",
-            "host",
-            "sounds",
-            "people",
-            "tune",
-            "play",
-            "features",
-            "playing",
-            "audio",
-            "come",
-            "favourite",
-            "welcome",
-            "art",
-            "sources",
-            "roll",
-            "round",
-            "hour",
-            "including",
-            "start",
-            "right",
-            "breakfast",
-            "interspersed",
-            "ve",
-            "bring",
-            "present",
-            "plays",
-            "ears",
-            "showcasing",
-            "tuesday",
-            "concept",
-            "podcast",
-            "genre",
-            "takes",
-            "let",
-            "know",
-            "point",
-            "culture" "featuring",
-            "movie",
-            "shows",
-            "journey",
-            "hosted",
-            "global",
-            "open",
-            "history",
-            "hits",
-            "happen",
-            "theme",
-            "sound",
-            "explore",
-            "program",
-            "join",
-            "love",
-            "cfru",
-            "ciut",
-            "late",
-            "fm",
-            "description",
-            "new",
-            "music",
-            "day",
-            "today",
-            "morning",
-            "today",
-            "radio",
-            "weekly",
-            "best",
-            "artists",
-            "night",
-            "canada",
-            "week",
-            "soon",
-            "time",
-            "musical",
-            "coming",
-            "listen",
-            "early",
-            "like",
-            "recorded",
-            "monday",
-            "wednesday",
-            "thursday",
-            "friday",
-            "sunday",
-            "saturday",
-            "tuesday",
-            "host",
-            "hosts",
-            "show",
-            "shows",
-            "broadcast",
-            "broadcasts",
-            "broadcasting",
-            "broadcasted",
-            "broadcasters",
-            "93",
-            "85",
-            "better",
-            "en",
-            "bought",
-            "recorded",
-            "look",
-            "goal",
-            "rich",
-            "featured",
-            "campus",
-            "related",
-            "released",
-            "episode",
-            "established",
-            "involved",
-            "sorts",
-            "self",
-            "com",
-            "1",
-            "2",
-            "3",
-            "4",
-            "5",
-            "6",
-            "7",
-            "8",
-            "9",
-            "10",
-            "11",
-            "12",
-            "noon",
-            "format",
-            "prime",
-            "brought",
-            "year",
-            "days",
-            "place",
-            "pm",
-            "am",
-            "weekend",
-            "daily",
-            "wide",
-            "heard",
-            "youll",
-            "ill",
-            "dedicated",
-            "decades",
-            "artist",
-            "downtown",
-            "home",
-            "performers",
-            "stations",
-            "talent",
-            "school",
-            "cfrus",
-            "ckut",
-            "ckuts",
-            "weve",
-            "youve",
-            "thing",
-            "things",
-            "thursdays",
-            "working",
-            "taking",
-            "todays",
-            "want",
-            "whats",
-            "played",
-            "month",
-            "monthly",
-            "october",
-            "midnight",
-            "listen",
-            "listening",
-            "listeners",
-            "listener",
-            "june",
-            "region",
-            "brings",
-            "station",
-            "includes",
-            "presenting",
-            "onehour",
-            "going",
-            "fund",
-            "20",
-            "provides",
-            "soundtrack",
-            "50",
-            "covering",
-            "need",
-            "way",
-            "ca",
-            "highlights",
-            "collectivelyhosted",
-            "forward",
-            "face",
-            "known",
-            "generally",
-            "lens",
-            "really",
-            "expect",
-            "member",
-            "big",
-            "online",
-            "end",
-            "5fm",
-            "emphasis",
-            "connect",
-            "song",
-            "started",
-            "dose",
-            "great",
-            "english",
-            "necessary",
-            "near",
-            "aim",
-            "feature",
-            "celebrating",
-            "showcase",
-            "general",
-            "contact",
-            "founded",
-            "presented",
-            "members",
-            "based",
-            "airwaves",
-            "topics",
-            "set",
-            "team",
-            "airing",
-            "rebroadcast",
-            "waves",
-            "include",
-            "studio",
-            "martin",
-            "states",
-            "serving",
-            "celebration",
-            "mitchell",
-            "3fm",
-            "canadas",
-            "hes",
-        ]
-        stop_words = ENGLISH_STOP_WORDS.union(curated_unwanted_keywords)
-        stop_words = FRENCH_STOP_WORDS.union(stop_words)
 
-        # vectorize keywords and frequency across all show descriptions
-        self.vec = CountVectorizer(
-            ngram_range=(1, 1), min_df=3, stop_words=stop_words, strip_accents="unicode"
-        ).fit(self.corpus)
+def is_tag_word(word):
+    return (
+        TOKEN.fullmatch(word)
+        and len(word) <= MAX_TAG_LENGTH
+        and any(char.isalpha() for char in word)
+        and word not in STOP_WORDS
+    )
 
-    def global_tags_2_db(self):
-        bag_of_words = self.vec.transform(self.corpus)
-        sum_words = bag_of_words.sum(axis=0)
 
-        # list of word-frequency pairs
-        words_freq = [
-            (word, int(sum_words[0, idx]))
-            for word, idx in self.vec.vocabulary_.items()
-            if word.isdigit() == False
-        ]
-        words_freq = sorted(words_freq, key=lambda x: x[1], reverse=True)
+def collect_tags(shows, include_suggestions=False):
+    """Return occurrence counts, with eligibility based on distinct show IDs."""
+    words_by_show = {}
+    reviewed_by_show = {}
+    phrase_shows = defaultdict(set)
+    suggestions = defaultdict(set)
 
-        keywords_only = [word_score[0] for word_score in words_freq]
+    for show in shows:
+        show_id = show["id"]
+        segments = list(description_segments(show["desc"]))
+        words_by_show[show_id] = segments
+        spans = []
+        for segment_index, tokens in enumerate(segments):
+            for start in range(len(tokens)):
+                for size in (2, 3):
+                    end = start + size
+                    if end > len(tokens):
+                        break
+                    phrase = " ".join(tokens[start:end])
+                    if phrase in REVIEWED_PHRASES:
+                        tag = REVIEWED_PHRASES[phrase]
+                        spans.append((tag, segment_index, start, end))
+                        phrase_shows[tag].add(show_id)
+                    elif include_suggestions and (
+                        len(phrase) <= MAX_TAG_LENGTH
+                        and is_tag_word(tokens[start])
+                        and is_tag_word(tokens[end - 1])
+                    ):
+                        suggestions[phrase].add(show_id)
+        reviewed_by_show[show_id] = spans
 
-        mySQL = MySQL()
-        mySQL.insert_all_tags(words_freq, keywords_only)
-
-    def show_tags_2_db(self, data_for_db, show_id, tag_ids):
-
-        mySQL = MySQL()
-        # remove any tags no longer assigned to the show
-        if len(tag_ids):
-            mySQL.remove_outdated_show_tags(show_id, tag_ids)
-
-        # add new tags
-        if len(data_for_db):
-            mySQL.insert_show_tags(data_for_db)
-
-    def tag_each_show(self):
-        """Iterates through show results and identifies tags for each one"""
-
-        self.get_all_tags()
-
-        tag_id_map = {tag["tag"]: tag["id"] for tag in self.all_tags}
-
-        for show in self.shows:
-            print("\n\n****", show["showName"], "***\n\n")
-
-            if show["desc"]:
-
-                show_scored = self.vec.transform(
-                    [self.process_corpus_item(show["desc"])]
-                )
-
-                terms = self.vec.get_feature_names_out()
-
-                scores = show_scored.toarray().flatten().tolist()
-
-                data = list(zip(terms, scores))
-
-                pprint(tag_id_map)
-
-                # create tuples of show id, tag id, frequency for db
-                db_data = [
-                    (show["id"], tag_id_map[item[0]], item[1])
-                    for item in data
-                    if item[1] > 0 and item[0].isdigit() == False
-                ]
-                matched_tag_ids = [data_item[1] for data_item in db_data]
-                print(matched_tag_ids)
-                self.show_tags_2_db(db_data, show["id"], matched_tag_ids)
-
-    def process_corpus_item(self, txt):
-        # normalize common word pairs, minor variations, and remove special characters
-        return (
-            txt.lower()
-            .replace("'", "")
-            .replace("'", "")
-            .replace("-", "")
-            .replace("!", "")
-            .replace("activists", "activism")
-            .replace("activist", "activism")
-            .replace("airing", "")
-            .replace("april", "")
-            .replace("august", "")
-            .replace("december", "")
-            .replace("deep dive", "deepDive")
-            .replace("february", "")
-            .replace("free form", "freeForm")
-            .replace("free-jazz", "freeJazz jazz")
-            .replace("green screen", "")
-            .replace("grooves", "groove")
-            .replace("guelphs", "guelph")
-            .replace("hip hop", "hipHop")
-            .replace("hip-hop", "hipHop")
-            .replace("interviewing", "interview")
-            .replace("january", "")
-            .replace("july", "")
-            .replace("june", "")
-            .replace("latin america", "LatinAmerica")
-            .replace("march", "")
-            .replace("may", "")
-            .replace("montreals", "montreal")
-            .replace("montréals", "montreal")
-            .replace("november", "")
-            .replace("october", "")
-            .replace("performances", "performance")
-            .replace("r & b", "rhythmAndBlues")
-            .replace("r&b", "rhythmAndBlues")
-            .replace("rarities", "rare")
-            .replace("selection", "")
-            .replace("september", "")
-            .replace("singer songwriters", "singerSongwriters")
-            .replace("south africa", "southAfrica")
-            .replace("south america", "southAmerica")
-            .replace("south asia", "southAsia")
-            .replace("south asian", "southAsia")
-            .replace("southeast asia", "SoutheastAsia")
-            .replace("spoken word", "spokenWord")
-            .replace("students", "student")
-            .replace("take action", "activism")
-            .replace("the environment", "environmental")
-            .replace("womens", "women")
-            .replace("cultural awareness", "culturalAwareness")
+    counts_by_show = {}
+    show_counts = Counter()
+    tag_frequencies = Counter()
+    for show_id, segments in words_by_show.items():
+        covered = set()
+        counts = Counter()
+        for tag, segment_index, start, end in reviewed_by_show[show_id]:
+            if len(phrase_shows[tag]) >= MIN_SHOWS:
+                counts[tag] += 1
+                covered.update((segment_index, position) for position in range(start, end))
+        counts.update(
+            token
+            for segment_index, tokens in enumerate(segments)
+            for index, token in enumerate(tokens)
+            if (segment_index, index) not in covered and is_tag_word(token)
         )
+        counts_by_show[show_id] = counts
+        show_counts.update(counts.keys())
+        tag_frequencies.update(counts)
 
-    #
-
-
-# def identify_tags_across_all_shows():
-#     mySQL = MySQL()
-
-#     results = mySQL.get_show_descriptions()
-
-#     # Two sets of documents
-#     # _corpus contains all documents in your corpus
-#     # normalize hip hop, spoken word, and r&b to show up as a single keyword
-#     # corpus = [result['desc'].lower().replace("r&b","rhythmAndBlues").replace("r & b","rhythmAndBlues").replace("hip hop","hipHop").replace("hip-hop","hipHop").replace("spoken word","spokenWord") for result in results if result['desc']]
-#     corpus = [self.process_corpus_item(result['desc']) for result in results if result['desc']]
-
-#     # corpus = [result['desc'] for result in results if result['desc']]
-
-#     # We don't want common english words or others from our curated list to be used as keywords
-#     curated_unwanted_keywords = ['focus','light','deep','city','tracks','air','experience','releases','friday','sets','past','share','tunes','saturday','help','just','john','collection','hours','listeners','happening','broadcast','special', 'room', 'sonic', 'good', 'years', '89','introduction', 'reintroduction', 'context','forever', 'la', 'hear', 'hottest', 'guaranteed', 'produced', 'longest', 'running', 'left', 'make', 'merrier', 'pot', 'scene', 'culture', 'featuring', 'll', 'content', 'dreaming', 'middle', 'host', 'sounds', 'people', 'tune', 'play', 'features', 'playing', 'audio', 'come', 'favourite', 'welcome', 'art', 'sources', 'roll', 'round', 'hour', 'including', 'start', 'right', 'breakfast', 'interspersed', 've', 'bring', 'present', 'plays',  'ears', 'showcasing', 'tuesday', 'concept', 'podcast',  'genre', 'takes', 'let', 'know', 'point','culture''featuring','movie','shows','journey','hosted','global','open','history','hits','happen','theme','sound','explore','program','join','love','cfru','ciut','late','fm','description','new','music','day','today','morning','today',"radio","weekly","best","artists","night","canada","week","soon","time","musical","coming","listen","early"]
-#     stop_words = ENGLISH_STOP_WORDS.union(curated_unwanted_keywords)
+    tags = {tag: tag_frequencies[tag] for tag in sorted(show_counts) if show_counts[tag] >= MIN_SHOWS}
+    assignments = {
+        (show_id, tag): frequency
+        for show_id, counts in counts_by_show.items()
+        for tag, frequency in counts.items()
+        if tag in tags
+    }
+    suggestions = {phrase: ids for phrase, ids in suggestions.items() if len(ids) >= MIN_SHOWS}
+    return tags, assignments, suggestions
 
 
-#     # identify keywords and frequency across all show descriptions
-#     vec = CountVectorizer(ngram_range = (1, 1), min_df=3, stop_words=stop_words).fit(corpus)
-#     bag_of_words = vec.transform(corpus)
-#     sum_words = bag_of_words.sum(axis=0)
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--preview", action="store_true", help="Print tags and phrase suggestions without writing to MySQL.")
+    args = parser.parse_args()
 
-#     # list of word-frequency pairs
-#     words_freq = [(word, int(sum_words[0, idx])) for word, idx in vec.vocabulary_.items() ]
-#     words_freq =sorted(words_freq, key = lambda x: x[1], reverse=True)
+    db = MySQL()
+    conn, cursor = db.connect()
+    with closing(conn), closing(cursor):
+        db.use_compodio_DB(cursor)
+        if not args.preview:
+            cursor.execute("SELECT GET_LOCK('compodio.show_tags.refresh', 30) AS acquired")
+            if cursor.fetchone()["acquired"] != 1:
+                raise RuntimeError("Could not acquire the show tag refresh lock")
+        conn.start_transaction(readonly=args.preview)
+        shows = db.get_show_descriptions(cursor)
+        tags, assignments, suggestions = collect_tags(shows, include_suggestions=args.preview)
+        summary = {
+            "eligible_shows": len(shows),
+            "tagged_shows": len({show_id for show_id, _ in assignments}),
+            "tags": len(tags),
+            "assignments": len(assignments),
+        }
 
-#     keywords_only = [word_score[0] for word_score in words_freq ]
-#     print(words_freq)
-#     mySQL.insert_all_tags(words_freq)
+        if args.preview:
+            names = {show["id"]: f"{show['showName']} [{show['source']}]" for show in shows}
+            summary["tag_frequencies"] = tags
+            summary["tag_show_counts"] = dict(Counter(tag for _, tag in assignments))
+            summary["phrase_suggestions"] = [
+                {
+                    "phrase": phrase,
+                    "show_count": len(ids),
+                    "shows": [names[show_id] for show_id in sorted(ids)],
+                }
+                for phrase, ids in sorted(suggestions.items(), key=lambda item: (-len(item[1]), item[0]))
+            ]
+        else:
+            db.replace_show_tags(cursor, tags, assignments)
+            conn.commit()
 
-#     for result in results:
-#         print("\n\n****",result['showName'],"***\n\n")
-#         if result['desc']:
-#             show_scored = vec.transform([result['desc'].lower().replace("r&b","rhythmAndBlues").replace("r & b","rhythmAndBlues").replace("hip hop","hipHop").replace("hip-hop","hipHop")])
-
-#             terms = vec.get_feature_names_out()
-#             # print(terms)
-
-#             scores = show_scored.toarray().flatten().tolist()
-
-#             data = list(zip(terms,scores))
-
-#             matched_tags = [(item[0], item[1]) for item in data if item[1] > 0]
-#             print(matched_tags)
+        print(json.dumps(summary, ensure_ascii=False, indent=2))
 
 
 if __name__ == "__main__":
-    tagger = TagShows()
-    tagger.global_tags_2_db()
-    tagger.tag_each_show()
+    main()
