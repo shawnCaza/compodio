@@ -21,6 +21,7 @@ RewriteBase /public/
 
 RewriteRule ^index\.php$ - [R,L]
 RewriteRule ^$ index.php [L]
+RewriteRule ^media/ckut/([0-9]+)\.mp3$ ckut_audio.php?id=$1 [L]
 
 RewriteCond %{REQUEST_FILENAME} !-f
 RewriteCond %{REQUEST_FILENAME} !-d

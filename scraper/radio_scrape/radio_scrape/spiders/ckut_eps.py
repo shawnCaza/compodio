@@ -2,9 +2,16 @@ import scrapy
 from scrapy.crawler import CrawlerProcess
 
 from datetime import datetime
+from urllib.parse import urlsplit
 import requests
 import time
 
+from radio_scrape.radio_scrape.ckut_audio import (
+    ARCHIVE_ORIGIN,
+    EPISODE_DELAY,
+    archive_filename,
+    ready_audio_size,
+)
 from radio_scrape.radio_scrape.items import EpisodeItem
 from radio_scrape.radio_scrape.pipeline_definitions import episode_pipelines
 from radio_scrape.radio_scrape.scraper_MySQL import MySQL
@@ -58,36 +65,12 @@ class CkutEps(scrapy.Spider):
 
             if not most_recent_ep_date or ep_date > most_recent_ep_date:
 
-                current_episode = EpisodeItem()
-
-                current_episode["show_id"] = show_id
-
-                # the url on the download link is redirected(status 302), multiple times, to the actual mp3 file
-                # so we need to allow redirects to get the final url
-                download_link = ep_element.xpath('./a[text()="Download"]/@href').get()
-                time.sleep(2)
-                r = requests.head(
-                    f"https://ckut.ca{download_link}", stream=True, allow_redirects=True
-                )
-                if r.status_code == 200:
-
-                    current_episode["mp3"] = r.url
-                    # mp3 file name contains date and time of show. website doesn't list time.
-                    # So lets get the time from the mp3 file.
-                    # Since mp3 file time will be newer than the ep_date above, we still need to use that to check for newness. After fresh episodes have been added we could switch to using the mp3 file time if desired.
-                    # But do we care about preserving the 'air' date, why not use the modified date of the mp3 file?
-
-                    # mp3 file name format: "https://archives.ckut.ca/archives/128/20240617.23.00.00-00.00.00.mp3"
-                    ep_date_with_time = (
-                        current_episode["mp3"].split("/")[-1].split("-")[0]
-                    )
-                    current_episode["ep_date"] = datetime.strptime(
-                        ep_date_with_time, "%Y%m%d.%H.%M.%S"
-                    )
-
-                    current_episode["file_size"] = r.headers["Content-length"]
-
-                    yield current_episode
+                download_link = ep_element.xpath('./a[normalize-space()="Download"]/@href').get()
+                if not download_link:
+                    continue
+                episode = self.read_archive_episode(show_id, download_link)
+                if episode is not None:
+                    yield episode
 
             else:
                 break
@@ -106,6 +89,46 @@ class CkutEps(scrapy.Spider):
                     yield scrapy.Request(next_page, callback=self.parse)
                     break
         time.sleep(2)
+
+    def read_archive_episode(self, show_id, download_link):
+        filename = archive_filename(download_link)
+        if filename is None:
+            download_url = urlsplit(download_link)
+            if download_url.netloc or download_url.scheme or download_url.path != "/listen.php":
+                return None
+            time.sleep(EPISODE_DELAY)
+            try:
+                with requests.head(f"https://ckut.ca{download_link}", allow_redirects=False, timeout=(1.5, 4)) as response:
+                    filename = archive_filename(response.headers.get("Location")) if response.is_redirect else None
+            except requests.RequestException as error:
+                self.logger.warning("Unable to resolve CKUT download %s: %s", download_link, error)
+                return None
+        else:
+            time.sleep(EPISODE_DELAY)
+
+        if filename is None:
+            self.logger.warning("Unrecognized CKUT archive link for %s", download_link)
+            return None
+
+        broadcast = filename.split("-", 1)[0]
+        date_format = "%Y%m%d.%H.%M.%S" if broadcast.count(".") == 3 else "%Y%m%d.%H.%M"
+        try:
+            broadcast_time = datetime.strptime(broadcast, date_format)
+        except ValueError:
+            self.logger.warning("Unrecognized CKUT broadcast time in %s", filename)
+            return None
+
+        size = ready_audio_size(filename)
+        if size is None:
+            self.logger.warning("CKUT archive audio is unavailable for %s", filename)
+            return None
+
+        return EpisodeItem(
+            show_id=show_id,
+            mp3=f"{ARCHIVE_ORIGIN}/128/{filename}",
+            ep_date=broadcast_time,
+            file_size=size,
+        )
 
 
 if __name__ == "__main__":

@@ -58,6 +58,8 @@ services:
       - DB_NAME=${DB_NAME}
       - RSS_GA_MEASUREMENT_ID=${RSS_GA_MEASUREMENT_ID}
       - RSS_GA_API_SECRET=${RSS_GA_API_SECRET}
+      - CKUT_MEDIA_ORIGIN=${CKUT_MEDIA_ORIGIN:-http://localhost:8000}
+      - CKUT_MEDIA_SHOWS=${CKUT_MEDIA_SHOWS-ckut-the-montreal-sessions,ckut-international-radio-report}
 
   # MySQL Database
   db:

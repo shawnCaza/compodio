@@ -3,7 +3,7 @@
 header('Content-type: application/rss+xml; charset=utf-8');
 // echo '<?xml-stylesheet type="text/css" href="/podcasting/includes/style/rss-style.css"
 
-function mysql2date($format, $date, $useGMT = false, $compensate_for_delay_to_server_sync = false)
+function mysql2date($format, $date, $useGMT = false)
 {
     // Adapted from WP - https://developer.wordpress.org/reference/functions/mysql2date/
     if (empty($date)) {
@@ -18,9 +18,6 @@ function mysql2date($format, $date, $useGMT = false, $compensate_for_delay_to_se
     if ($useGMT) {
         $datetime->setTimezone(new DateTimeZone('GMT'));
     }
-    if ($compensate_for_delay_to_server_sync) {
-        $datetime->modify('+ 1 hour');
-    }
     return $datetime->format($format);
 }
 
@@ -33,6 +30,7 @@ function get_human_date($date)
 
 if (isset($_GET['id'])) {
     require_once(PRIVATE_PATH . '/feed_queries.php');
+    require_once(PRIVATE_PATH . '/ckut_audio.php');
     $show_id = $_GET['id'];
 
     $show = get_show_by_id($show_id);
@@ -43,21 +41,12 @@ if (isset($_GET['id'])) {
     $show_name = htmlentities($show['showName'], ENT_XML1, 'UTF-8');
     $show_email = htmlspecialchars($show['email'] ?? '', ENT_QUOTES | ENT_XML1, 'UTF-8');
     $show_image = htmlspecialchars($show['img'] ?? '', ENT_QUOTES | ENT_XML1, 'UTF-8');
+    $use_ckut_redirect = $show['source'] === 'ckut' && ckut_redirect_enabled($show['slug']);
 
     require_once(PRIVATE_PATH . '/google_analyitics_feed_tracking.php');
     trackFeedRequest($show_name, $_SERVER['HTTP_USER_AGENT'], $_SERVER['REMOTE_ADDR']);
 
-    // use last episode for eTag headers
-    $newest_ep = end($episodes);
-    $newest_ep_modified = mysql2date('D, d M Y H:i:s -0000', $newest_ep['modified'], true, true);
-    $newest_file_size = $newest_ep['file_size'];
-    $etag = '"' . $newest_ep_modified . '-' . $newest_file_size . '"';
-    header("Etag: {$etag}");
-    header("Last-Modified: {$newest_ep_modified}");
-
-
-
-
+    ob_start();
     // channel details
     echo "<rss version='2.0' 
         xmlns:atom='http://www.w3.org/2005/Atom'
@@ -113,15 +102,18 @@ if (isset($_GET['id'])) {
 
         $ep_desc = "{$show_name} for {$ep_title}{$ep_summary}";
 
-        // CJLO URLs are already encoded and can include query parameters.
         $mp3_url = $ep['mp3'];
-        if ($show['source'] !== 'cjlo') {
+        if ($use_ckut_redirect && ckut_archive_filename($mp3_url) !== null) {
+            $mp3_url = ckut_enclosure_url($ep['id']);
+        } elseif ($show['source'] !== 'cjlo') {
+            // CJLO URLs are already encoded and can include query parameters.
             $mp3_url = str_replace("%3A", ":", implode('/', array_map('rawurlencode', explode('/', $mp3_url))));
         }
         $encoded_mp3_link = htmlspecialchars($mp3_url, ENT_QUOTES | ENT_XML1, 'UTF-8');
+        $file_size = $use_ckut_redirect ? max(0, (int) $ep['file_size']) : $ep['file_size'];
         echo "<item>
                 <title>{$ep_title}</title>
-                <enclosure url='{$encoded_mp3_link}' length='{$ep['file_size']}' type='audio/mpeg'></enclosure>
+                <enclosure url='{$encoded_mp3_link}' length='{$file_size}' type='audio/mpeg'></enclosure>
                 <description><![CDATA[{$ep_desc}]]></description>
                 <guid isPermaLink='false'>{$show['slug']}-{$ep['id']}'</guid>
                 <itunes:duration>{$show['duration']}</itunes:duration>
@@ -135,4 +127,7 @@ if (isset($_GET['id'])) {
 
     echo "</channel>
     </rss>";
+    $feed = ob_get_clean();
+    header('ETag: "' . hash('sha256', $feed) . '"');
+    echo $feed;
 }

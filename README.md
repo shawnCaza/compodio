@@ -80,6 +80,18 @@ docker compose exec scraper python -m radio_scrape.radio_scrape.spiders.show_scr
 
 The scraper discovers shows from CJLO's station-wide episode archive. It imports recordings with playable MP3 links and skips shows whose normalized titles match another station in Compodio. Shows with their own podcasts are eligible, and the separate external-feed lookup can attach those links. CJLO requests are spaced at least 10 seconds apart, so the first archive import can take several hours. Running the sequencer without `--cjlo-only` updates all supported stations.
 
+### CKUT media redirects
+
+The local API publishes checked redirects for *The Montreal Sessions* and *International Radio Report*. `CKUT_MEDIA_ORIGIN` sets the public API origin and defaults to `http://localhost:8000` in Compose and `https://api.compodio.com` on the server. Apply the media rewrite rule from [the server template](api/.htaccess-server-default) to the deployed Apache configuration before serving pilot feeds.
+
+Check for missing pilot enclosure lengths with the following command. Add `--apply` to verify and save them. Each run reports the last episode ID it selected. Pass that value with `--after-id` to continue the batch scan. Use `--show <slug>` for specific feeds or `--all` for the wider rollout.
+
+```bash
+docker compose exec scraper python -m radio_scrape.radio_scrape.repair_ckut_lengths
+```
+
+For rollout, `CKUT_MEDIA_SHOWS` accepts a comma-separated list of show slugs, `*` for all CKUT feeds, or an empty value to disable the redirects in RSS. Expand after an existing Apple Podcasts subscription plays and seeks on a pilot episode again following confirmed expiration of its CKUT file.
+
 ### Notes
 
 - All SQL files in the `db` folder will be executed on database startup. This seeds the database with sample data.
