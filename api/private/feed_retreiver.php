@@ -34,7 +34,8 @@ if (isset($_GET['id'])) {
     $show_id = $_GET['id'];
 
     $show = get_show_by_id($show_id);
-    $episodes = get_eps_by_show_id($show_id);
+    $episodes = get_eps_by_show_id($show_id, $show['source']);
+    $rolling_archive = uses_rolling_archive($show['source']);
     $encoded_show_link = htmlspecialchars($show['internal_link'], ENT_QUOTES | ENT_XML1, 'UTF-8');
     $show_desc = htmlentities($show['desc'], ENT_XML1, 'UTF-8');
     $host = htmlentities($show['host'] ?? '', ENT_XML1, 'UTF-8');
@@ -47,6 +48,9 @@ if (isset($_GET['id'])) {
     trackFeedRequest($show_name, $_SERVER['HTTP_USER_AGENT'], $_SERVER['REMOTE_ADDR']);
 
     ob_start();
+    if ($rolling_archive) {
+        echo "<?xml version='1.0' encoding='UTF-8'?>\n";
+    }
     // channel details
     echo "<rss version='2.0' 
         xmlns:atom='http://www.w3.org/2005/Atom'
@@ -105,8 +109,7 @@ if (isset($_GET['id'])) {
         $mp3_url = $ep['mp3'];
         if ($use_ckut_redirect && ckut_archive_filename($mp3_url) !== null) {
             $mp3_url = ckut_enclosure_url($ep['id']);
-        } elseif ($show['source'] !== 'cjlo') {
-            // CJLO URLs are already encoded and can include query parameters.
+        } elseif (!in_array($show['source'], ['cjlo', 'rinse', 'wwoz', 'wmbr', 'cfro'], true)) {
             $mp3_url = str_replace("%3A", ":", implode('/', array_map('rawurlencode', explode('/', $mp3_url))));
         }
         $encoded_mp3_link = htmlspecialchars($mp3_url, ENT_QUOTES | ENT_XML1, 'UTF-8');
@@ -128,6 +131,17 @@ if (isset($_GET['id'])) {
     echo "</channel>
     </rss>";
     $feed = ob_get_clean();
-    header('ETag: "' . hash('sha256', $feed) . '"');
+    $etag = '"' . hash('sha256', $feed) . '"';
+    header('ETag: ' . $etag);
+    if ($rolling_archive) {
+        header('Cache-Control: no-cache');
+        foreach (explode(',', $_SERVER['HTTP_IF_NONE_MATCH'] ?? '') as $validator) {
+            $validator = trim($validator);
+            if ($validator === '*' || $validator === $etag || $validator === 'W/' . $etag) {
+                http_response_code(304);
+                return;
+            }
+        }
+    }
     echo $feed;
 }

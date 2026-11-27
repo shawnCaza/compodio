@@ -1,9 +1,17 @@
 <?php
 
-function get_all_shows()
+require_once(__DIR__ . '/rolling_archive.php');
+
+function get_all_shows($now = null)
 {
 
     global $db;
+    $expired = [];
+    foreach (array_keys(ROLLING_ARCHIVE_SECONDS) as $source) {
+        $cutoff = rolling_archive_cutoff($source, $now);
+        $expired[] = "(shows.source = '{$source}' AND eps.newestEpDate <= '{$cutoff}')";
+    }
+    $expired = implode(' OR ', $expired);
     $sql = "
         SELECT 
         `shows`.`desc`,
@@ -18,7 +26,8 @@ function get_all_shows()
         `shows`.`source`,
         `show_images`.`dom_colours`,
         `show_images`.`sizes`,
-        `eps`.`mp3`, 
+        CASE WHEN {$expired}
+            THEN NULL ELSE eps.mp3 END AS mp3,
         `eps`.`newestEpDate`, 
         `show_tags`.`tagIds`,
         `ext_feed_links`.`extFeeds`

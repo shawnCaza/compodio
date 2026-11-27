@@ -80,6 +80,18 @@ docker compose exec scraper python -m radio_scrape.radio_scrape.spiders.show_scr
 
 The scraper discovers shows from CJLO's station-wide episode archive. It imports recordings with playable MP3 links and skips shows whose normalized titles match another station in Compodio. Shows with their own podcasts are eligible, and the separate external-feed lookup can attach those links. CJLO requests are spaced at least 10 seconds apart, so the first archive import can take several hours. Running the sequencer without `--cjlo-only` updates all supported stations.
 
+### WWOZ archive
+
+To import all eligible WWOZ programs in Docker:
+
+```sh
+docker compose exec scraper python -m radio_scrape.radio_scrape.spiders.show_scrape_sequencer --wwoz-only
+```
+
+For a playback check before rollout, add `--wwoz-program traditional-jazz-with-jazz-police --wwoz-program morning-set-with-dave-dauterive`. The scraper matches recordings to recurring programs on WWOZ's schedule and logs unmatched recordings. It waits at least 10 seconds between requests to each host, so the initial archive crawl can take a while.
+
+WWOZ feeds list the last 14 days of recordings. They use the MP3 URLs published in WWOZ's archive. Before the first production crawl, check playback and seeking for both sample feeds in Apple Podcasts, then repeat after the initial StreamGuys listening session has expired.
+
 ### CKUT media redirects
 
 The local API publishes checked redirects for *The Montreal Sessions* and *International Radio Report*. `CKUT_MEDIA_ORIGIN` sets the public API origin and defaults to `http://localhost:8000` in Compose and `https://api.compodio.com` on the server. Apply the media rewrite rule from [the server template](api/.htaccess-server-default) to the deployed Apache configuration before serving pilot feeds.
@@ -91,6 +103,28 @@ docker compose exec scraper python -m radio_scrape.radio_scrape.repair_ckut_leng
 ```
 
 For rollout, `CKUT_MEDIA_SHOWS` accepts a comma-separated list of show slugs, `*` for all CKUT feeds, or an empty value to disable the redirects in RSS. Expand after an existing Apple Podcasts subscription plays and seeks on a pilot episode again following confirmed expiration of its CKUT file.
+
+### Rinse UK archive
+
+Run the standard all-station scrape, which includes Rinse UK, against the local Compose database:
+
+```bash
+docker compose exec scraper python -m radio_scrape.radio_scrape.spiders.show_scrape_sequencer
+```
+
+The scraper discovers Rinse UK shows through the station's artist directory and imports archived broadcasts with playable MP3s and a verified byte length. It skips rebroadcasts, previously imported broadcasts, and matching show titles already covered by another station. The first archive import can take several hours.
+
+### WMBR archive
+
+The standard scrape also imports WMBR's rolling two-week archive. It uses WMBR's schedule for show details when available, skips rebroadcasts and show titles already covered by another station, and leaves artwork empty for shows without verified artwork. Run the existing image job to generate frontend sizes for any imported artwork.
+
+WMBR lists direct MP3 links on its archive page and excludes the media paths in its crawler rules. The scraper uses the listed URLs and records enclosure length as unknown. The feeds and frontend stop linking to recordings after 14 days.
+
+### Vancouver Co-op Radio (CFRO)
+
+The standard scrape discovers CFRO shows through the station's WordPress catalogue. It skips shows marked syndicated, titles already covered by another station, and episodes already imported. It verifies the direct MP3 and enclosure length with a two-byte range request. Requests to each host are spaced at least two seconds apart.
+
+CFRO advertises three months of on-demand audio. Compodio publishes a rolling 90-day window. Show pages supply artwork where available. Shows without artwork have no cover.
 
 ### Notes
 
