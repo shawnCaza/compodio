@@ -12,6 +12,7 @@ class EpisodeItem(scrapy.Item):
     show_id = scrapy.Field()
     ep_date = scrapy.Field()
     file_size = scrapy.Field()
+    broadcast_host = scrapy.Field()
 
 
 class ShowItem(scrapy.Item):

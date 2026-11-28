@@ -90,17 +90,17 @@ class MySQL:  # ------------------------------------------------------
         conn, cursor = self.connect()
         try:
             self.use_compodio_DB(cursor)
-            query = """INSERT INTO episodes (show_id, ep_date, mp3, file_size)
-                       VALUES (%s, %s, %s, %s)
-                       ON DUPLICATE KEY UPDATE id = id"""
+            values = (
+                episode["show_id"], episode["ep_date"], episode["mp3"], episode["file_size"],
+            )
+            columns = "show_id, ep_date, mp3, file_size"
+            if "broadcast_host" in episode:
+                columns += ", broadcast_host"
+                values += (episode["broadcast_host"],)
+            params = ", ".join(["%s"] * len(values))
             cursor.execute(
-                query,
-                (
-                    episode["show_id"],
-                    episode["ep_date"],
-                    episode["mp3"],
-                    episode["file_size"],
-                ),
+                f"INSERT INTO episodes ({columns}) VALUES ({params}) ON DUPLICATE KEY UPDATE id = id",
+                values,
             )
             conn.commit()
             time.sleep(0.2)

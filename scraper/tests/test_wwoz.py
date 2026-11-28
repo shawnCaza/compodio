@@ -36,10 +36,11 @@ class MemoryDatabase:
     def __init__(self):
         self.excluded = []
         self.recorded = []
+        self.shows = [{"id": 12, "internal_link": f"https://www.wwoz.org{SWAMP_PATH}",
+                       "showName": "R & B with DJ Swamp Boogie"}]
 
     def get_shows_by_source(self, source):
-        return [{"id": 12, "internal_link": f"https://www.wwoz.org{SWAMP_PATH}",
-                 "showName": "R & B with DJ Swamp Boogie"}]
+        return self.shows
 
     def get_show_names_from_other_sources(self, source):
         return self.excluded
@@ -112,6 +113,35 @@ class WwozTests(unittest.TestCase):
         self.db.excluded = [{"showName": "R & B with DJ Swamp Boogie (Syndicated)"}]
         spider = self.make_spider(WwozEpisodesSpider)
         self.assertEqual(list(spider.parse_archive(self.archive)), [])
+
+    def test_weekday_editions_share_one_feed_with_host_per_episode(self):
+        programs = [
+            ("jazz-jax-brewery-with-al-colon", "Jazz from Jax Brewery with Al Colón", "20261125160006"),
+            ("jazz-jax-brewery-with-keith-hill", "Jazz from Jax Brewery with Keith Hill", "20261126160006"),
+            ("traditional-jazz-with-big-pete", "Traditional Jazz with Big Pete", "20261121080006"),
+        ]
+        self.schedule = HtmlResponse(SCHEDULE_URL, body="".join(
+            f'<a href="/programs/{slug}">{title}</a>' for slug, title, _ in programs
+        ), encoding="utf-8")
+        archive = HtmlResponse(ARCHIVE_URL, body='<ul id="archive-list">' + "".join(
+            archive_row(title, timestamp, "4PM") for _, title, timestamp in programs
+        ) + "</ul>", encoding="utf-8")
+        series, weekend = self.make_spider(WwozShowsSpider).parse_archive(archive)
+        self.assertEqual(series["showName"], "Jazz from Jax Brewery")
+        self.assertTrue(weekend.url.endswith("/traditional-jazz-with-big-pete"))
+
+        self.db.shows = [{"id": 50, "internal_link": SCHEDULE_URL, "showName": series["showName"]}]
+        spider = self.make_spider(WwozEpisodesSpider)
+        episodes = []
+        for request in spider.parse_archive(archive):
+            response = Response(request.url, status=206, body=b"ID", headers={
+                "Content-Type": "audio/mpeg", "Content-Range": "bytes 0-1/123456",
+            })
+            episodes.extend(spider.parse_audio(response, **request.cb_kwargs))
+        self.assertEqual(
+            [(ep["show_id"], ep["broadcast_host"]) for ep in episodes],
+            [(50, "Al Colón"), (50, "Keith Hill")],
+        )
 
     def test_keeps_original_url_after_verified_redirect(self):
         spider = self.make_spider(WwozEpisodesSpider)

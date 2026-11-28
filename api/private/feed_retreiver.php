@@ -103,6 +103,10 @@ if (isset($_GET['id'])) {
         } else {
             $ep_title = $ep_human_date;
         }
+        if ($show['source'] === 'wwoz' && !empty($ep['broadcast_host'])) {
+            $edition_host = htmlspecialchars($ep['broadcast_host'], ENT_QUOTES | ENT_XML1, 'UTF-8');
+            $ep_title .= " – {$edition_host}";
+        }
 
         $ai_disclaimer = "[*** This description was auto-generated using AI. It's guaranteed to be *incorrect* on some level. We hope it's more useful than harmful. ***]";
 

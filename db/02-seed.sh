@@ -14,3 +14,15 @@ else
 fi
 
 docker_process_sql < "${seed_file}"
+
+# Older complete exports recreate the episodes table.
+has_broadcast_host="$(docker_process_sql --batch --skip-column-names <<'SQL'
+SELECT COUNT(*) FROM information_schema.columns
+WHERE table_schema = DATABASE() AND table_name = 'episodes' AND column_name = 'broadcast_host';
+SQL
+)"
+if [[ "${has_broadcast_host}" == 0 ]]; then
+    docker_process_sql <<'SQL'
+ALTER TABLE episodes ADD COLUMN broadcast_host VARCHAR(150) DEFAULT NULL;
+SQL
+fi

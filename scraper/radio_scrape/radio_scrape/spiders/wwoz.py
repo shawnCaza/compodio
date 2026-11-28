@@ -11,12 +11,10 @@ from radio_scrape.radio_scrape.items import EpisodeItem, ShowItem
 from radio_scrape.radio_scrape.pipeline_definitions import episode_pipelines, show_pipelines
 from radio_scrape.radio_scrape.scraper_MySQL import MySQL
 from radio_scrape.radio_scrape.spiders.cjlo import show_key
+from radio_scrape.radio_scrape.wwoz_series import SCHEDULE_URL, SOURCE, STATION_HOST, series_edition, series_show
 
 
-SOURCE = "wwoz"
-STATION_HOST = "www.wwoz.org"
 AUDIO_HOST = "wwoz-od.streamguys1.com"
-SCHEDULE_URL = f"https://{STATION_HOST}/schedule"
 ARCHIVE_URL = f"https://{STATION_HOST}/listen/archive/"
 WWOZ_SETTINGS = {
     "USER_AGENT": "Compodio (https://www.compodio.com)",
@@ -150,9 +148,9 @@ class WwozArchiveSpider(scrapy.Spider):
             for row in self.db.get_show_names_from_other_sources(SOURCE)
             if row["showName"]
         }
-        self.existing_shows = {
-            show["internal_link"]: show for show in self.db.get_shows_by_source(SOURCE)
-        }
+        shows = self.db.get_shows_by_source(SOURCE)
+        self.existing_shows = {show["internal_link"]: show for show in shows}
+        self.shows_by_name = {show["showName"]: show for show in shows}
         yield scrapy.Request(ARCHIVE_URL, callback=self.parse_archive)
 
     def archive_recordings(self, response):
@@ -197,7 +195,15 @@ class WwozShowsSpider(WwozArchiveSpider):
 
     def parse_archive(self, response):
         urls = dict.fromkeys(recording.program_url for recording in self.archive_recordings(response))
+        series_found = set()
         for program_url in urls:
+            edition = series_edition(program_url)
+            if edition:
+                series, _ = edition
+                if series not in series_found and show_key(series.name) not in self.excluded_names:
+                    series_found.add(series)
+                    yield series_show(series)
+                continue
             yield scrapy.Request(
                 program_url, callback=self.parse_program, cb_kwargs={"program_url": program_url}
             )
@@ -251,7 +257,11 @@ class WwozEpisodesSpider(WwozArchiveSpider):
             for row in self.db.get_episode_dates_by_source(SOURCE)
         }
         for recording in self.archive_recordings(response):
-            show = self.existing_shows.get(recording.program_url)
+            edition = series_edition(recording.program_url)
+            if edition:
+                show = self.shows_by_name.get(edition[0].name)
+            else:
+                show = self.existing_shows.get(recording.program_url)
             if not show or show_key(show["showName"]) in self.excluded_names:
                 continue
             key = (show["id"], recording.ep_date)
@@ -299,7 +309,11 @@ class WwozEpisodesSpider(WwozArchiveSpider):
         if not 2 <= file_size <= 2_147_483_647:
             self.logger.warning("Invalid WWOZ recording size for %s", recording.audio_url)
             return
-        yield EpisodeItem(show_id=show_id, ep_date=recording.ep_date, mp3=recording.audio_url, file_size=file_size)
+        episode = EpisodeItem(show_id=show_id, ep_date=recording.ep_date, mp3=recording.audio_url, file_size=file_size)
+        edition = series_edition(recording.program_url)
+        if edition:
+            episode["broadcast_host"] = edition[1]
+        yield episode
 
     def audio_failed(self, failure):
         recording = failure.request.cb_kwargs["recording"]
