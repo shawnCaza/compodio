@@ -1,5 +1,5 @@
 import Head from 'next/head'
-import { useShowsQuery, Show } from '../hooks/queries/shows';
+import { useShowsQuery } from '../hooks/queries/shows';
 import { useRecommendedShows } from '../hooks/useRecommendedShows';
 import { getTags } from '../hooks/queries/tags'; 
 import { dehydrate, QueryClient} from 'react-query';
@@ -30,7 +30,7 @@ export default function Home() {
   //   return;
   // }
 
-  const recShowsShuffled:Show[]|undefined = useRecommendedShows(); 
+  const recommendedShows = useRecommendedShows();
   
   return (
     <>
@@ -49,12 +49,11 @@ export default function Home() {
           
         </ContentSection> 
         
-        <ContentSection heading={'Recommended'} tag='h2'>
-          {/* only display component if shows is defined */}
-          {recShowsShuffled &&
-            <CardCollection cardDataCollection={recShowsShuffled} CardContent={CardContent} singleRow={true} />
-          }
-        </ContentSection> 
+        {recommendedShows.length > 0 &&
+          <ContentSection heading='Recommended' tag='h2'>
+            <CardCollection cardDataCollection={recommendedShows} CardContent={CardContent} singleRow={true} />
+          </ContentSection>
+        }
 
         <ContentSection heading={'Recently Updated'} tag='h2'>
             <>

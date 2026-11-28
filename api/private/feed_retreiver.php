@@ -34,6 +34,10 @@ if (isset($_GET['id'])) {
     $show_id = $_GET['id'];
 
     $show = get_show_by_id($show_id);
+    if ($show === null) {
+        http_response_code(404);
+        return;
+    }
     $episodes = get_eps_by_show_id($show_id, $show['source']);
     $rolling_archive = uses_rolling_archive($show['source']);
     $encoded_show_link = htmlspecialchars($show['internal_link'], ENT_QUOTES | ENT_XML1, 'UTF-8');

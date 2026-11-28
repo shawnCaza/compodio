@@ -22,7 +22,7 @@ interface Show {
   dom_colours: string | null,
   sizes: string | null,
   internal_link: string,
-  mp3: string,
+  mp3: string | null,
   newestEpDate: string,
   showName: string,
   slug: string | null,

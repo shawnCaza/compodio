@@ -14,7 +14,7 @@ import ContentSection from '../../components/generic/layout/ContentSection/conte
 import CardCollection from '../../components/generic/layout/cardElements/cardCollection/CardCollection';
 import CardContent from '../../components/compodioSpecific/show/showCards/cardContent/CardContent';
 import FeedLinks from '../../components/compodioSpecific/show/podcastFeedLinks/feedLinks/FeedLinks'
-import { useShowsQuery, Show } from '../../hooks/queries/shows';
+import { useShowsQuery } from '../../hooks/queries/shows';
 import TagsContainer from '../../components/generic/layout/cardElements/TagsContainer/TagsContainer';
 
 import styles from './showsPage.module.scss'
@@ -65,7 +65,7 @@ export default function ShowPage() {
   // wrap show.desc in paragraph tags if not already present
   const htmlDesc = show?.desc && show.desc.match(/^<p>/) ? show.desc : `<p>${show?.desc}</p>`;
   
-  const recShowsShuffled:Show[]|undefined = useRecommendedShows();
+  const recommendedShows = useRecommendedShows();
   if (!show){
     return null;
   }
@@ -117,12 +117,11 @@ export default function ShowPage() {
 
 
     </div>
-    <ContentSection heading='Recommended' tag='h2'>
-
-        {recShowsShuffled &&
-          <CardCollection cardDataCollection={recShowsShuffled} CardContent={CardContent} singleRow={true} />         
-        }
-    </ContentSection>
+    {recommendedShows.length > 0 &&
+      <ContentSection heading='Recommended' tag='h2'>
+        <CardCollection cardDataCollection={recommendedShows} CardContent={CardContent} singleRow={true} />
+      </ContentSection>
+    }
     </>
   )
 }

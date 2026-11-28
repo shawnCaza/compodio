@@ -22,6 +22,7 @@ MAX_TAG_LENGTH = 50  # all_tags.tag
 REVIEWED_PHRASES = {
     "current affairs": "current affairs",
     "current events": "current events",
+    "east coast": "east coast",
     "public affairs": "public affairs",
     "public policy": "public policy",
     "old school": "old school",
@@ -31,6 +32,7 @@ REVIEWED_PHRASES = {
     "local artists": "local artists",
     "local music": "local music",
     "local news": "local news",
+    "west coast": "west coast",
 }
 
 # Keep existing tag names for these established aliases.
@@ -39,6 +41,7 @@ ALIASES = {
     "activists": "activism",
     "cultural awareness": "culturalawareness",
     "deep dive": "deepdive",
+    "eastcoast": "east coast",
     "free form": "freeform",
     "free-form": "freeform",
     "free-jazz": "freejazz jazz",
@@ -66,6 +69,7 @@ ALIASES = {
     "students": "student",
     "take action": "activism",
     "the environment": "environmental",
+    "westcoast": "west coast",
     "womens": "women",
 }
 
@@ -73,7 +77,7 @@ CURATED_STOP_WORDS = """
 1 10 11 12 2 20 3 3fm 4 5 50 5fm 6 7 8 85 89 9 93 aim air aired airing airs airwaves am art artist
 artists audio based best better big bought breakfast bring brings broadcast broadcasted
 broadcasters broadcasting broadcasts brought ca campus canada canadas celebrating celebration cfru
-cfrus city ciut ciuts cjlo cjlos ckut ckuts collection collectivelyhosted com come coming concept
+cfrus city ciut ciuts cjlo cjlos ckut ckuts coast collection collectivelyhosted com come coming concept
 connect contact content context covering culture daily day days decades dedicated deep description
 dose downtown dreaming early ears email emphasis en end english episode established expect
 experience explore face facebook favourite feature featured features featuring fm focus forever
@@ -83,14 +87,14 @@ hosts hottest hour hours http https ill include includes including instagram int
 introduction involved john join journey june just know known la late latest left lens let light
 like listen listener listeners listening ll longest look love make martin member members merrier
 middle midnight mitchell monday month monthly morning movie music musical near necessary need new
-night noon october onehour online open past people performers place play played playing plays pm
+maybe numerous night noon october offer onehour online open past people peoples performers place play played playing plays pm
 podcast point pot present presented presenting prime produced program provides radio really
 rebroadcast recorded region reintroduction related released releases rich right roll room round
-running saturday scene school self serving set sets share show showcase showcasing shows song
+regular running saturday scene school self serving set sets share show showcase showcasing shows song
 sonic soon sorts sound soundcloud sounds soundtrack sources special start started states station
-stations studio sunday takes taking talent tbd team theme thing things thursday thursdays time
-today todays topics tracks tuesday tune tunes twitter various ve want waves way wednesday week
-weekend weekly weeks welcome weve whats wide working www year years youll youve
+stations studio sunday takes taking talent tbd team theme thing things thursday thursdays time turn
+times today todays topics tracks tuesday tune tunes twitter various ve want waves way wednesday week
+weekend weekly weeks welcome weve whats wide working www year years youll youre youve
 """.split()
 
 BOILERPLATE = re.compile(

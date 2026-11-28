@@ -32,11 +32,22 @@ class ShowKeywordsTests(unittest.TestCase):
         ])
         self.assertEqual(tags, {"hidden gems": 3, "old school": 3})
 
+    def test_coastal_phrases_qualify_separately_without_a_bare_coast_tag(self):
+        descriptions = [
+            "East Coast and West Coast.",
+            "East-Coast and West-Coast.",
+            "EastCoast and WestCoast.",
+        ]
+        tags, _, _ = tagged(descriptions)
+        self.assertEqual(tags, {"east coast": 3, "west coast": 3})
+        tags, _, _ = tagged([*descriptions[:2], "Coast."])
+        self.assertEqual(tags, {})
+
     def test_cleans_boilerplate_at_word_boundaries_and_keeps_variety(self):
         tags, _, _ = tagged([
             "<p>(Airs the first of every two weeks) Mayan variety.</p> "
             "CJLO 1690am. TBD. Email radio@domain.test, https://example.com/path. "
-            "Genres, various, latest, Hip-Hop."
+            "Genres, various, latest, offer, Hip-Hop."
         ] * 3)
         self.assertEqual(tags, {"hiphop": 3, "mayan": 3, "variety": 3})
 
