@@ -42,8 +42,11 @@ class CfruShowsSpider(scrapy.Spider):
                         ".//div[@class='show_image']/img/@src"
                     ).get()
 
-                    # loop through each paragraph in the div with the description class
-                    desc_paragraphs = show.xpath(".//div[@class='description']/p")
+                    # Include paragraphs and direct auto-direction divs without nested paragraphs.
+                    desc_paragraphs = show.xpath(
+                        ".//div[@class='description']"
+                        "/*[self::p or (self::div and @dir='auto' and not(.//p))]"
+                    )
                     desc = ""
                     for p in desc_paragraphs:
                         if p.xpath("./text()") and len(
@@ -52,7 +55,8 @@ class CfruShowsSpider(scrapy.Spider):
 
                             # br tags could be in the middle of a paragraph, which is hard to extract with xpath, to lets use lxml to parse the html and get the text
                             full_p_txt = lxml.html.fromstring(
-                                p.extract()
+                                p.extract().encode("utf-8"),
+                                parser=lxml.html.HTMLParser(encoding="utf-8"),
                             ).text_content()
                             # conver line breads in description in to html line breaks
 

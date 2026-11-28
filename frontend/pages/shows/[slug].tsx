@@ -96,7 +96,7 @@ export default function ShowPage() {
 
           <div className={styles.desc} dangerouslySetInnerHTML={{__html:htmlDesc}}  />
         }
-        <div className={styles.iconDetailsList}>
+        <div className={`${styles.iconDetailsList}${!show.desc ? ` ${styles.noDescription}` : ''}`}>
           {/* <LinkIcon icon={<IoCalendarClearSharp/>} label='Latest Episode' txt={<EpDate dtStr={show.newestEpDate}/>} /> */}
           
           
