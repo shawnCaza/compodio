@@ -1,4 +1,5 @@
 import argparse
+import logging
 
 from dotenv import load_dotenv
 from scrapy.crawler import CrawlerProcess
@@ -11,15 +12,75 @@ from radio_scrape.radio_scrape.spiders.cfro import (
     CfroEpisodesSpider,
     CfroShowsSpider,
 )
+from radio_scrape.radio_scrape.spiders.cfrc import (
+    CFRC_SETTINGS,
+    CfrcEpisodesSpider,
+    CfrcShowsSpider,
+)
 from radio_scrape.radio_scrape.spiders.cjlo import (
     CJLO_SETTINGS,
     CjloEpisodesSpider,
     CjloShowsSpider,
 )
+from radio_scrape.radio_scrape.spiders.ckdu import (
+    CKDU_SETTINGS,
+    CkduEpisodesSpider,
+    CkduShowsSpider,
+)
+from radio_scrape.radio_scrape.spiders.fourzzz import (
+    FOURZZZ_SETTINGS,
+    FourzzzEpisodesSpider,
+    FourzzzShowsSpider,
+)
+from radio_scrape.radio_scrape.spiders.kgnu import (
+    KGNU_SETTINGS,
+    KgnuEpisodesSpider,
+    KgnuShowsSpider,
+)
+from radio_scrape.radio_scrape.spiders.kfai import (
+    KFAI_SETTINGS,
+    KfaiEpisodesSpider,
+    KfaiShowsSpider,
+)
+from radio_scrape.radio_scrape.spiders.kzsu import (
+    KZSU_SETTINGS,
+    KzsuEpisodesSpider,
+    KzsuShowsSpider,
+)
+from radio_scrape.radio_scrape.spiders.lyl import (
+    LYL_SETTINGS,
+    LylEpisodesSpider,
+    LylShowsSpider,
+)
+from radio_scrape.radio_scrape.spiders.rdl import (
+    RDL_SETTINGS,
+    RdlEpisodesSpider,
+    RdlShowsSpider,
+)
+from radio_scrape.radio_scrape.spiders.refuge import (
+    REFUGE_SETTINGS,
+    RefugeEpisodesSpider,
+    RefugeShowsSpider,
+)
 from radio_scrape.radio_scrape.spiders.rinse import (
     RINSE_SETTINGS,
     RinseEpisodesSpider,
     RinseShowsSpider,
+)
+from radio_scrape.radio_scrape.spiders.rinse_france import (
+    RinseFranceEpisodesSpider,
+    RinseFranceShowsSpider,
+)
+from radio_scrape.radio_scrape.spiders.swu import SwuEpisodesSpider, SwuShowsSpider
+from radio_scrape.radio_scrape.spiders.uchile import (
+    UC_SETTINGS,
+    UchileEpisodesSpider,
+    UchileShowsSpider,
+)
+from radio_scrape.radio_scrape.spiders.wcbn import (
+    WCBN_SETTINGS,
+    WcbnEpisodesSpider,
+    WcbnShowsSpider,
 )
 from radio_scrape.radio_scrape.spiders.wmbr import (
     WMBR_SETTINGS,
@@ -31,6 +92,10 @@ from radio_scrape.radio_scrape.spiders.wwoz import (
     WwozEpisodesSpider,
     WwozShowsSpider,
 )
+from radio_scrape.radio_scrape.scraper_MySQL import MySQL
+
+
+SEQUENCER_LOCK = "community-podcast-show-scrape"
 
 
 @inlineCallbacks
@@ -66,12 +131,53 @@ def crawl_stations(process, cjlo_only, wwoz_only=False, wwoz_programs=None):
         yield process.crawl(RinseShowsSpider)
         yield deferLater(reactor, RINSE_SETTINGS["DOWNLOAD_DELAY"], lambda: None)
         yield process.crawl(RinseEpisodesSpider)
+        yield deferLater(reactor, RINSE_SETTINGS["DOWNLOAD_DELAY"], lambda: None)
+        yield process.crawl(RinseFranceShowsSpider)
+        yield deferLater(reactor, RINSE_SETTINGS["DOWNLOAD_DELAY"], lambda: None)
+        yield process.crawl(RinseFranceEpisodesSpider)
+        yield deferLater(reactor, RINSE_SETTINGS["DOWNLOAD_DELAY"], lambda: None)
+        yield process.crawl(SwuShowsSpider)
+        yield deferLater(reactor, RINSE_SETTINGS["DOWNLOAD_DELAY"], lambda: None)
+        yield process.crawl(SwuEpisodesSpider)
         yield process.crawl(WmbrShowsSpider)
         yield deferLater(reactor, WMBR_SETTINGS["DOWNLOAD_DELAY"], lambda: None)
         yield process.crawl(WmbrEpisodesSpider)
         yield process.crawl(CfroShowsSpider)
         yield deferLater(reactor, CFRO_SETTINGS["DOWNLOAD_DELAY"], lambda: None)
         yield process.crawl(CfroEpisodesSpider)
+        yield process.crawl(WcbnShowsSpider)
+        yield deferLater(reactor, WCBN_SETTINGS["DOWNLOAD_DELAY"], lambda: None)
+        yield process.crawl(WcbnEpisodesSpider)
+        yield process.crawl(CkduShowsSpider)
+        yield deferLater(reactor, CKDU_SETTINGS["DOWNLOAD_DELAY"], lambda: None)
+        yield process.crawl(CkduEpisodesSpider)
+        yield process.crawl(KgnuShowsSpider)
+        yield deferLater(reactor, KGNU_SETTINGS["DOWNLOAD_DELAY"], lambda: None)
+        yield process.crawl(KgnuEpisodesSpider)
+        yield process.crawl(RefugeShowsSpider)
+        yield deferLater(reactor, REFUGE_SETTINGS["DOWNLOAD_DELAY"], lambda: None)
+        yield process.crawl(RefugeEpisodesSpider)
+        yield process.crawl(CfrcShowsSpider)
+        yield deferLater(reactor, CFRC_SETTINGS["DOWNLOAD_DELAY"], lambda: None)
+        yield process.crawl(CfrcEpisodesSpider)
+        yield process.crawl(FourzzzShowsSpider)
+        yield deferLater(reactor, FOURZZZ_SETTINGS["DOWNLOAD_DELAY"], lambda: None)
+        yield process.crawl(FourzzzEpisodesSpider)
+        yield process.crawl(KfaiShowsSpider)
+        yield deferLater(reactor, KFAI_SETTINGS["DOWNLOAD_DELAY"], lambda: None)
+        yield process.crawl(KfaiEpisodesSpider)
+        yield process.crawl(UchileShowsSpider)
+        yield deferLater(reactor, UC_SETTINGS["DOWNLOAD_DELAY"], lambda: None)
+        yield process.crawl(UchileEpisodesSpider)
+        yield process.crawl(KzsuShowsSpider)
+        yield deferLater(reactor, KZSU_SETTINGS["DOWNLOAD_DELAY"], lambda: None)
+        yield process.crawl(KzsuEpisodesSpider)
+        yield process.crawl(LylShowsSpider)
+        yield deferLater(reactor, LYL_SETTINGS["DOWNLOAD_DELAY"], lambda: None)
+        yield process.crawl(LylEpisodesSpider)
+        yield process.crawl(RdlShowsSpider)
+        yield deferLater(reactor, RDL_SETTINGS["DOWNLOAD_DELAY"], lambda: None)
+        yield process.crawl(RdlEpisodesSpider)
 
 
 def main():
@@ -86,17 +192,37 @@ def main():
         parser.error("--wwoz-program requires --wwoz-only")
 
     load_dotenv()
-    process = CrawlerProcess(get_project_settings())
-    failures = []
-    crawl = crawl_stations(process, args.cjlo_only, args.wwoz_only, args.wwoz_program).addErrback(failures.append)
-    if not crawl.called:
-        from twisted.internet import reactor
+    database = MySQL()
+    connection, cursor = database.connect()
+    lock_acquired = False
+    try:
+        cursor.execute("SELECT GET_LOCK(%s, 0) AS lock_acquired", (SEQUENCER_LOCK,))
+        lock_acquired = cursor.fetchone()["lock_acquired"] == 1
+        if not lock_acquired:
+            logging.getLogger(__name__).warning(
+                "A station scrape is already running. Skipping this scheduled run."
+            )
+            return
 
-        # The handoff has no active crawler, so wait for the whole sequence to finish.
-        crawl.addBoth(lambda _: reactor.callWhenRunning(reactor.stop))
-        process.start(stop_after_crawl=False)
-    if failures:
-        failures[0].raiseException()
+        process = CrawlerProcess(get_project_settings())
+        failures = []
+        crawl = crawl_stations(
+            process, args.cjlo_only, args.wwoz_only, args.wwoz_program
+        ).addErrback(failures.append)
+        if not crawl.called:
+            from twisted.internet import reactor
+
+            # The handoff has no active crawler, so wait for the whole sequence to finish.
+            crawl.addBoth(lambda _: reactor.callWhenRunning(reactor.stop))
+            process.start(stop_after_crawl=False)
+        if failures:
+            failures[0].raiseException()
+    finally:
+        try:
+            if lock_acquired:
+                cursor.execute("SELECT RELEASE_LOCK(%s)", (SEQUENCER_LOCK,))
+        finally:
+            database.close(cursor, connection)
 
 
 if __name__ == "__main__":

@@ -4,6 +4,11 @@ const ROLLING_ARCHIVE_SECONDS = [
     'wwoz' => 14 * 24 * 60 * 60,
     'wmbr' => 14 * 24 * 60 * 60,
     'cfro' => 90 * 24 * 60 * 60,
+    'wcbn' => 14 * 24 * 60 * 60,
+    'kgnu' => 14 * 24 * 60 * 60,
+    'cfrc' => 42 * 24 * 60 * 60,
+    'kfai' => 14 * 24 * 60 * 60,
+    'kzsu' => 14 * 24 * 60 * 60,
 ];
 
 function uses_rolling_archive($source)

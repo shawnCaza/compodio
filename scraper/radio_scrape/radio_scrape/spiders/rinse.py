@@ -1,11 +1,12 @@
 from collections import defaultdict
-from datetime import datetime
+from datetime import datetime, timedelta
 import json
 import re
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 from zoneinfo import ZoneInfo
 
 import scrapy
+from w3lib.url import safe_url_string
 
 from radio_scrape.radio_scrape.items import EpisodeItem, ShowItem
 from radio_scrape.radio_scrape.pipeline_definitions import episode_pipelines, show_pipelines
@@ -15,7 +16,7 @@ from radio_scrape.radio_scrape.spiders.cjlo import show_key
 
 SOURCE = "rinse"
 ORIGIN = "https://www.rinse.fm"
-DIRECTORY_URL = f"{ORIGIN}/api/query/v1/shows/filter?channel=uk&offset="
+DIRECTORY_URL = f"{ORIGIN}/api/query/v1/shows/filter"
 RINSE_SETTINGS = {
     "ROBOTSTXT_OBEY": True,
     "DOWNLOAD_DELAY": 2,
@@ -25,8 +26,14 @@ RINSE_SETTINGS = {
     "TELNETCONSOLE_ENABLED": False,
 }
 LONDON = ZoneInfo("Europe/London")
+PARIS = ZoneInfo("Europe/Paris")
 TORONTO = ZoneInfo("America/Toronto")
-SHOW_PATH = re.compile(r"/shows/([a-z0-9][a-z0-9-]*)/?\Z")
+RECENT_EPISODE_WINDOW = timedelta(days=60)
+LONG_SHOW_HISTORY = timedelta(days=730)
+MIN_EPISODES_FOR_REGULAR_SCHEDULE = 12
+REGULAR_GAP_RANGE = (2, 21)
+MIN_REGULAR_GAP_RATIO = 0.7
+SHOW_PATH = re.compile(r"/shows/([^\W_](?:[^\W_]|-)*)/?\Z")
 PAGE_CHUNK = re.compile(r"self\.__next_f\.push\((.*)\)\s*\Z", re.DOTALL)
 PAGE_RECORD = re.compile(r"[0-9a-f]+:([\[{].*)\Z")
 BROADCAST_SLUG = re.compile(r"-(\d{2}-\d{2}-\d{4}-\d{4})(?:-\d+)?$")
@@ -44,32 +51,34 @@ def page_entries(value):
             yield from page_entries(child)
 
 
-def broadcast_date(episode):
+def broadcast_date(episode, station_timezone=LONDON):
     # The date portion of episodeTime is unrelated to the original broadcast.
     # Prefer the local date and time in the public URL or episode title.
     slug_date = BROADCAST_SLUG.search(episode["slug"])
     title_date = BROADCAST_TITLE.search(episode.get("title") or "")
     try:
         if slug_date:
-            local_time = datetime.strptime(slug_date[1], "%d-%m-%Y-%H%M").replace(tzinfo=LONDON)
+            local_time = datetime.strptime(slug_date[1], "%d-%m-%Y-%H%M").replace(tzinfo=station_timezone)
         elif title_date:
             local_time = datetime.strptime(
                 f"{title_date[1]} {title_date[2]}", "%d/%m/%Y %H:%M"
-            ).replace(tzinfo=LONDON)
+            ).replace(tzinfo=station_timezone)
         else:
             date = datetime.fromisoformat(episode["episodeDate"])
             time = datetime.fromisoformat(episode["episodeTime"])
             if date.tzinfo is None or time.tzinfo is None:
                 return None
             local_time = datetime.combine(
-                date.astimezone(LONDON).date(), time.astimezone(LONDON).time(), tzinfo=LONDON
+                date.astimezone(station_timezone).date(),
+                time.astimezone(station_timezone).time(),
+                tzinfo=station_timezone,
             )
     except (KeyError, TypeError, ValueError):
         return None
     return local_time.astimezone(TORONTO).replace(tzinfo=None)
 
 
-def show_archive(response, slug):
+def show_archive(response, slug, channel="uk", station_timezone=LONDON):
     # The server renders the episode links and supplies the associated media in
     # Next.js Flight chunks. Join them before decoding complete records.
     chunks = []
@@ -85,7 +94,7 @@ def show_archive(response, slug):
             chunks.append(chunk[1])
 
     visible_episodes = {
-        urlsplit(href).path.removeprefix("/episodes/").strip("/")
+        unquote(urlsplit(href).path).removeprefix("/episodes/").strip("/")
         for href in response.css('a[href^="/episodes/"]::attr(href)').getall()
     }
     show = None
@@ -109,32 +118,70 @@ def show_archive(response, slug):
             audio = urlsplit(entry["fileUrl"])
             if (audio.scheme, audio.netloc) != ("https", "replay.rinse.fm"):
                 continue
-            if not audio.path.startswith("/uk/") or not audio.path.lower().endswith(".mp3"):
+            if not audio.path.startswith(f"/{channel}/") or not audio.path.lower().endswith(".mp3"):
                 continue
-            ep_date = broadcast_date(entry)
+            if len(safe_url_string(entry["fileUrl"])) > 300:
+                continue
+            ep_date = broadcast_date(entry, station_timezone)
             if ep_date is not None:
                 episodes.setdefault(ep_date, entry)
 
     return show, sorted(episodes.items(), reverse=True)
 
 
-def existing_show_names(db):
+def existing_show_names(db, source=SOURCE):
     return {
         show_key(row["showName"])
-        for row in db.get_show_names_from_other_sources(SOURCE)
+        for row in db.get_show_names_from_other_sources(source)
         if row["showName"]
     }
 
 
-class RinseShowsSpider(scrapy.Spider):
-    name = "rinse_shows"
+def qualifies_as_ongoing(episodes, today=None):
+    if not episodes:
+        return False
+
+    today = today or datetime.now(TORONTO).date()
+    episode_dates = sorted(
+        episode_date.date() if isinstance(episode_date, datetime) else episode_date
+        for episode_date, _ in episodes
+    )
+    if episode_dates[-1] < today - RECENT_EPISODE_WINDOW:
+        return False
+
+    if episode_dates[-1] - episode_dates[0] >= LONG_SHOW_HISTORY:
+        return True
+
+    gaps = [(later - earlier).days for earlier, later in zip(episode_dates, episode_dates[1:])]
+    regular_gaps = sum(REGULAR_GAP_RANGE[0] <= gap <= REGULAR_GAP_RANGE[1] for gap in gaps)
+    return (
+        len(episode_dates) >= MIN_EPISODES_FOR_REGULAR_SCHEDULE
+        and gaps
+        and regular_gaps / len(gaps) >= MIN_REGULAR_GAP_RATIO
+    )
+
+
+class RinseChannelSpider(scrapy.Spider):
     allowed_domains = ["rinse.fm"]
+    source = SOURCE
+    channel = "uk"
+    station_timezone = LONDON
+
+
+class RinseShowsSpider(RinseChannelSpider):
+    name = "rinse_shows"
     custom_settings = {**RINSE_SETTINGS, "ITEM_PIPELINES": show_pipelines()}
 
     def start_requests(self):
-        self.excluded_names = existing_show_names(MySQL())
+        self.excluded_names = existing_show_names(MySQL(), self.source)
         self.seen_slugs = set()
-        yield scrapy.Request(f"{DIRECTORY_URL}0", callback=self.parse_directory, cb_kwargs={"offset": 0})
+        yield self.directory_request(0)
+
+    def directory_request(self, offset):
+        return scrapy.Request(
+            f"{DIRECTORY_URL}?channel={self.channel}&offset={offset}",
+            callback=self.parse_directory, cb_kwargs={"offset": offset},
+        )
 
     def parse_directory(self, response, offset):
         entries = response.json()["entries"]
@@ -147,21 +194,22 @@ class RinseShowsSpider(scrapy.Spider):
             self.seen_slugs.add(slug)
             if not title or show_key(title) in self.excluded_names:
                 continue
-            if not any(channel.get("slug") == "uk" for channel in entry.get("channel") or []):
+            if not any(channel.get("slug") == self.channel for channel in entry.get("channel") or []):
                 continue
             yield scrapy.Request(f"{ORIGIN}/shows/{slug}", callback=self.parse, cb_kwargs={"slug": slug})
 
         if len(self.seen_slugs) > previous_count:
-            yield scrapy.Request(
-                f"{DIRECTORY_URL}{offset + 1}", callback=self.parse_directory, cb_kwargs={"offset": offset + 1}
-            )
+            yield self.directory_request(offset + 1)
         else:
-            self.crawler.stats.set_value("rinse/directory_shows", len(self.seen_slugs))
+            self.crawler.stats.set_value(f"{self.source}/directory_shows", len(self.seen_slugs))
 
     def parse(self, response, slug):
-        show, episodes = show_archive(response, slug)
+        show, episodes = show_archive(response, slug, self.channel, self.station_timezone)
         if not show or not episodes:
-            self.logger.debug("No supported Rinse UK audio at %s", response.url)
+            self.logger.debug("No supported Rinse %s audio at %s", self.channel, response.url)
+            return
+        if not qualifies_as_ongoing(episodes):
+            self.logger.info("Skipping inactive or irregular Rinse show: %s", show["title"])
             return
         if show_key(show["title"]) in self.excluded_names:
             self.logger.info("Skipping Rinse show already covered elsewhere: %s", show["title"])
@@ -169,8 +217,8 @@ class RinseShowsSpider(scrapy.Spider):
         duration = episodes[0][1].get("episodeLength")
         yield ShowItem(
             showName=show["title"],
-            source=SOURCE,
-            img=response.css('meta[property="og:image"]::attr(content)').get(),
+            source=self.source,
+            img=show_artwork(response),
             desc=show.get("extract") or "",
             host=None,
             internal_link=response.url,
@@ -180,20 +228,20 @@ class RinseShowsSpider(scrapy.Spider):
         )
 
 
-class RinseEpisodesSpider(scrapy.Spider):
+class RinseEpisodesSpider(RinseChannelSpider):
     name = "rinse_episodes"
     allowed_domains = ["rinse.fm"]
     custom_settings = {**RINSE_SETTINGS, "ITEM_PIPELINES": episode_pipelines()}
 
     def start_requests(self):
         db = MySQL()
-        excluded_names = existing_show_names(db)
+        excluded_names = existing_show_names(db, self.source)
         recorded_dates = defaultdict(set)
-        for episode in db.get_episode_dates_by_source(SOURCE):
+        for episode in db.get_episode_dates_by_source(self.source):
             recorded_dates[episode["show_id"]].add(episode["ep_date"])
-        for show in db.get_shows_by_source(SOURCE):
+        for show in db.get_shows_by_source(self.source):
             url = urlsplit(show["internal_link"] or "")
-            path = SHOW_PATH.fullmatch(url.path)
+            path = SHOW_PATH.fullmatch(unquote(url.path))
             if (url.scheme, url.netloc) == ("https", "www.rinse.fm") and path and (
                 show_key(show["showName"]) not in excluded_names
             ):
@@ -207,9 +255,12 @@ class RinseEpisodesSpider(scrapy.Spider):
                 )
 
     def parse(self, response, slug, show_id, recorded_dates):
-        show, episodes = show_archive(response, slug)
+        show, episodes = show_archive(response, slug, self.channel, self.station_timezone)
         if not show or not episodes:
-            self.logger.warning("Missing Rinse UK archive at %s", response.url)
+            self.logger.warning("Missing Rinse %s archive at %s", self.channel, response.url)
+            return
+        if not qualifies_as_ongoing(episodes):
+            self.logger.info("Skipping episodes for inactive or irregular Rinse show at %s", response.url)
             return
         for ep_date, episode in episodes:
             if ep_date in recorded_dates:
@@ -222,7 +273,14 @@ class RinseEpisodesSpider(scrapy.Spider):
     def parse_audio(self, response, show_id, ep_date):
         content_type = response.headers.get(b"Content-Type", b"").split(b";", 1)[0].strip().lower()
         length = response.headers.get(b"Content-Length", b"")
-        if response.status != 200 or content_type != b"audio/mpeg" or not length.isdigit() or int(length) < 1:
+        if response.status != 200 or content_type != b"audio/mpeg" or not length.isdigit() or not 1 <= int(length) <= 2_147_483_647:
             self.logger.warning("Missing Rinse MP3 or byte length at %s", response.url)
             return
         yield EpisodeItem(show_id=show_id, ep_date=ep_date, mp3=response.url, file_size=int(length))
+
+
+def show_artwork(response):
+    value = response.css('meta[property="og:image"]::attr(content)').get()
+    if value and urlsplit(value).path != "/og-image.png":
+        return value
+    return None

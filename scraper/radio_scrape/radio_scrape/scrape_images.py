@@ -7,7 +7,7 @@ from datetime import datetime
 from dataclasses import dataclass, field
 from collections.abc import Iterator
 
-from PIL import Image, ImageOps
+from PIL import Image, ImageOps, UnidentifiedImageError
 from dotenv import load_dotenv
 from loguru import logger
 
@@ -56,7 +56,7 @@ class ImageProps:
 
     @classmethod
     def from_url(cls, show: Show, shows_image_folder: str) -> "ImageProps":
-        req = requests.head(show.image_url, allow_redirects=True)
+        req = requests.head(show.image_url, allow_redirects=True, timeout=30)
         return cls(
             req=req,
             base_name=show.slug,
@@ -122,14 +122,25 @@ def scrape_images():
         if not show.valid_data:
             continue
 
-        props = ImageProps.from_url(show, shows_image_folder)
+        try:
+            props = ImageProps.from_url(show, shows_image_folder)
+            if props.req.status_code == 404:
+                logger.warning(
+                    f"Skipping missing image for show {show.id} at {show.image_url}"
+                )
+                continue
+            props.req.raise_for_status()
 
-        if not props.needs_update:
-            time.sleep(1.5)
-            continue
+            if not props.needs_update:
+                time.sleep(1.5)
+                continue
 
-        _process_image(props, mySQL)
-        time.sleep(90)  # To avoid overloading the server with requests
+            _process_image(props, mySQL)
+            time.sleep(90)  # To avoid overloading the server with requests
+        except (requests.RequestException, UnidentifiedImageError, OSError) as e:
+            logger.warning(
+                f"Skipping image for show {show.id} at {show.image_url}: {e}"
+            )
 
 
 def _all_shows(mySQL: MySQL) -> list[Show]:
@@ -163,7 +174,8 @@ def _process_image(props: ImageProps, mySQL: MySQL):
 
 
 def _download_image(props: ImageProps) -> bytes:
-    response = requests.get(props.url, stream=True)
+    response = requests.get(props.url, stream=True, timeout=30)
+    response.raise_for_status()
     response.raw.decode_content = True
     return response.raw
 
