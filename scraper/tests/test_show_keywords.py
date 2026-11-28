@@ -32,6 +32,17 @@ class ShowKeywordsTests(unittest.TestCase):
         ])
         self.assertEqual(tags, {"hidden gems": 3, "old school": 3})
 
+    def test_cross_genre_and_cross_section_are_reviewed_phrases(self):
+        tags, assignments, _ = tagged([
+            "Cross-genre programming and cross section coverage.",
+            "Cross genre programming and cross-section coverage.",
+            "Cross genre programs and cross section stories.",
+        ])
+        self.assertEqual(tags["cross genre"], 3)
+        self.assertEqual(tags["cross section"], 3)
+        self.assertNotIn("cross", tags)
+        self.assertEqual(assignments[1, "cross genre"], 1)
+
     def test_coastal_phrases_qualify_separately_without_a_bare_coast_tag(self):
         descriptions = [
             "East Coast and West Coast.",

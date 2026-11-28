@@ -395,17 +395,20 @@ class MySQL:  # ------------------------------------------------------
                     `dom_colours` = new.`dom_colours`,
                     `synched` = new.`synched`;
             """
-        cursor.execute(
-            query,
-            (
-                props.show_id,
-                props.last_modified,
-                json.dumps(asdict(props)["sizes"]),
-                json.dumps(props.dom_colours),
-                False,
-            ),
-        )
-        conn.commit()
+        try:
+            cursor.execute(
+                query,
+                (
+                    props.show_id,
+                    props.last_modified,
+                    json.dumps(asdict(props)["sizes"]),
+                    json.dumps(props.dom_colours),
+                    False,
+                ),
+            )
+            conn.commit()
+        finally:
+            self.close(cursor, conn)
         # print(cursor.statement,)
 
     # ------------------------------------------------------

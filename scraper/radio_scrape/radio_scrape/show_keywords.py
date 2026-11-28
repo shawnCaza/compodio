@@ -22,6 +22,10 @@ MAX_TAG_LENGTH = 50  # all_tags.tag
 REVIEWED_PHRASES = {
     "current affairs": "current affairs",
     "current events": "current events",
+    "cross-genre": "cross genre",
+    "cross genre": "cross genre",
+    "cross-section": "cross section",
+    "cross section": "cross section",
     "east coast": "east coast",
     "public affairs": "public affairs",
     "public policy": "public policy",
@@ -74,25 +78,25 @@ ALIASES = {
 }
 
 CURATED_STOP_WORDS = """
-1 10 11 12 2 20 3 3fm 4 5 50 5fm 6 7 8 85 89 9 93 aim air aired airing airs airwaves am art artist
+1 10 11 12 2 20 3 3fm 4 5 50 5fm 6 7 8 85 89 9 93 aim air aired airing airs airwaves am available art artist
 artists audio based best better big bought breakfast bring brings broadcast broadcasted
 broadcasters broadcasting broadcasts brought ca campus canada canadas celebrating celebration cfru
 cfrus city ciut ciuts cjlo cjlos ckut ckuts coast collection collectivelyhosted com come coming concept
 connect contact content context covering culture daily day days decades dedicated deep description
 dose does downtown dreaming early ears email emphasis en end english episode established expect
-experience explore face facebook favourite feature featured features featuring fm focus forever
+dr experience explore face facebook favourite feature featured features featuring fm focus forever
 format forward founded friday fund general generally genre genres global gmail goal going good
 figure great guaranteed happen happening hear heard help hes highlights history hits home host hosted
 hosts hottest hour hours http https ill include includes including instagram interspersed
-introduction involved jason john join journey june just know known kinds la late latest left lens let light
+introduction involved jason john join journey june just know known kinds la late latest leave left lens let light
 like listen listener listeners listening ll longest look love making martin member members merrier
 contributions did middle midnight mitchell monday month monthly morning movie music musical near necessary need new
-maybe numerous night noon october offer onehour online open past people peoples performers place play played playing plays pm
+maybe numerous night noon october offer onehour online ones open past people peoples performers place play played playing plays pm
 podcast point pot present presented presenting presents prime produced program provides radio really
 adjacent rebroadcast recorded region reintroduction related released releases rich right roll room round
-regular richard running saturday scene school self serving set sets share show showcase showcasing shows song
+reach regular richard running saturday scene school self serving set sets share show showcase showcasing shows song
 sonic soon sorts sound soundcloud sounds soundtrack sources special start started states station
-stations studio sunday takes taking talent tbd team theme thing things thursday thursdays time turn
+stations studio sunday takes taking talent tbd team theme thing things thursday thursdays time turn turned
 times today todays topics tracks tuesday tune tunes twitter various ve want waves way wednesday week
 weekend weekly weeks welcome weve whats wide working www year years youll youre youve
 """.split()

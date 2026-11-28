@@ -3,9 +3,15 @@ import os
 import requests
 import pathlib
 import math
+import fcntl
+import shutil
+import tempfile
+from collections import Counter, deque
+from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
 from datetime import datetime
 from dataclasses import dataclass, field
 from collections.abc import Iterator
+from urllib.parse import urljoin, urlsplit
 
 from PIL import Image, ImageOps, UnidentifiedImageError
 from dotenv import load_dotenv
@@ -21,6 +27,8 @@ from radio_scrape.radio_scrape.scraper_MySQL import MySQL
 """
 
 logger.add("logs/radio_scrape.log", format="{time} {level} {message}", level="INFO")
+CHECK_DELAY = 1.5
+DOWNLOAD_DELAY = 90
 
 
 @dataclass
@@ -44,7 +52,7 @@ class ImageDimensions:
 
 @dataclass
 class ImageProps:
-    req: requests.Response
+    headers: dict
     base_name: str
     folder: str
     local_modified: datetime | None
@@ -53,18 +61,6 @@ class ImageProps:
 
     dom_colours: list[str] | None = None
     sizes: list[ImageDimensions] = field(default_factory=list)
-
-    @classmethod
-    def from_url(cls, show: Show, shows_image_folder: str) -> "ImageProps":
-        req = requests.head(show.image_url, allow_redirects=True, timeout=30)
-        return cls(
-            req=req,
-            base_name=show.slug,
-            folder=f"{shows_image_folder}/{show.slug}",
-            local_modified=show.last_updt,
-            url=show.image_url,
-            show_id=show.id,
-        )
 
     @property
     def needs_update(self) -> bool:
@@ -77,7 +73,7 @@ class ImageProps:
         # would be nice to use Etags here, but not all servers were returning them
         last_modified = self.last_modified
         local_modified = self.local_modified
-        headers = self.req.headers
+        headers = self.headers
 
         if local_modified and "last-modified" in headers:
             # We have both remote and local modified dates to compare
@@ -100,84 +96,236 @@ class ImageProps:
         If server didn't return a last-modified header,
         we'll use current date as a reference point for future comparisons.
         """
-        if "last-modified" not in self.req.headers:
+        if "last-modified" not in self.headers:
             return datetime.now()
         else:
             return datetime.strptime(
-                self.req.headers["last-modified"].replace(" GMT", ""),
+                self.headers["last-modified"].replace(" GMT", ""),
                 "%a, %d %b %Y %H:%M:%S",
             )
 
 
-@logger.catch
-def scrape_images():
 
-    load_dotenv()
-    shows_image_folder = f"{os.getenv('IMAGE_PATH')}/shows"
-    mySQL = MySQL()
-    shows: list[Show] = _all_shows(mySQL)
+@dataclass
+class ImageJob:
+    show: Show
+    url: str
+    method: str = "HEAD"
+    redirects: int = 0
+    props: ImageProps | None = None
+    immediate: bool = False
 
+
+@dataclass
+class RequestResult:
+    status: int
+    headers: dict
+    body_path: str | None = None
+    completed: float = 0
+
+
+def _hostname(url):
+    parts = urlsplit(url)
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        raise ValueError(f"Invalid image URL: {url}")
+    return parts.hostname.lower()
+
+
+def _request(job, temporary_folder):
+    """Make one HTTP hop. Redirects are scheduled by the dispatcher."""
+    with requests.request(
+        job.method, job.url, allow_redirects=False, stream=True, timeout=30
+    ) as response:
+        headers = requests.structures.CaseInsensitiveDict(response.headers)
+        body_path = None
+        if job.method == "GET" and response.ok and not response.is_redirect:
+            with tempfile.NamedTemporaryFile(dir=temporary_folder, delete=False) as body:
+                body_path = body.name
+                try:
+                    for chunk in response.iter_content(chunk_size=65536):
+                        if chunk:
+                            body.write(chunk)
+                except BaseException:
+                    pathlib.Path(body_path).unlink(missing_ok=True)
+                    raise
+        return RequestResult(response.status_code, headers, body_path, time.monotonic())
+
+
+def _process_image(props, body_path, image_root, database):
+    """Generate a complete image set before publishing and updating MySQL."""
+    target = pathlib.Path(image_root) / props.base_name
+    staging = pathlib.Path(tempfile.mkdtemp(prefix=".image-stage-", dir=image_root))
+    backup = None
+    published = False
+    try:
+        props.folder = str(staging)
+        with Image.open(body_path) as image:
+            image = ImageOps.exif_transpose(image).convert("RGB")
+            _save_image_variations(props, image)
+        try:
+            props.dom_colours = dominant_colours(file_path(props, "jpg"))
+        except Exception as exc:
+            logger.error(f"Error calculating dominant image colours for show {props.show_id}: {exc}")
+
+        if target.exists():
+            backup = pathlib.Path(tempfile.mkdtemp(prefix=".image-backup-", dir=image_root))
+            backup.rmdir()
+            target.rename(backup)
+        try:
+            staging.rename(target)
+            published = True
+            props.folder = str(target)
+            database.insert_image(props)
+        except BaseException:
+            if published:
+                shutil.rmtree(target)
+            if backup is not None:
+                backup.rename(target)
+                backup = None
+            raise
+        if backup is not None:
+            shutil.rmtree(backup)
+    finally:
+        pathlib.Path(body_path).unlink(missing_ok=True)
+        if staging.exists():
+            shutil.rmtree(staging)
+
+
+def _run_jobs(shows, image_root, database, workers=4):
+    pending = deque()
+    processing = deque()
+    running = {}
+    busy_hosts = set()
+    next_allowed = {}
+    counts = Counter()
+    slug_counts = Counter(show.slug for show in shows if show.valid_data)
     for show in shows:
-
         if not show.valid_data:
             continue
-
+        if (slug_counts[show.slug] > 1 or show.slug in (".", "..")
+                or pathlib.Path(show.slug).name != show.slug
+                or (pathlib.Path(image_root) / show.slug).is_symlink()):
+            logger.warning(f"Skipping duplicate or invalid image slug for show {show.id}: {show.slug}")
+            counts["failed"] += 1
+            continue
         try:
-            props = ImageProps.from_url(show, shows_image_folder)
-            if props.req.status_code == 404:
-                logger.warning(
-                    f"Skipping missing image for show {show.id} at {show.image_url}"
+            _hostname(show.image_url)
+        except ValueError as exc:
+            logger.warning(f"Skipping image for show {show.id}: {exc}")
+            counts["failed"] += 1
+            continue
+        pending.append(ImageJob(show, show.image_url))
+        counts["checked"] += 1
+
+    started = time.monotonic()
+    with tempfile.TemporaryDirectory(prefix=".image-downloads-", dir=image_root) as temporary_folder:
+        with ThreadPoolExecutor(max_workers=workers) as executor:
+            try:
+                while pending or processing or running:
+                    now = time.monotonic()
+                    for _ in range(len(pending)):
+                        if len(running) >= workers:
+                            break
+                        job = pending.popleft()
+                        host = _hostname(job.url)
+                        if host in busy_hosts or (not job.immediate and now < next_allowed.get(host, 0)):
+                            pending.append(job)
+                            continue
+                        job.immediate = False
+                        busy_hosts.add(host)
+                        running[executor.submit(_request, job, temporary_folder)] = ("request", job, host)
+                    while processing and len(running) < workers:
+                        job, body_path = processing.popleft()
+                        running[executor.submit(_process_image, job.props, body_path, image_root, database)] = (
+                            "process", job, None
+                        )
+                    if not running:
+                        if pending:
+                            delay = min(max(0, next_allowed.get(_hostname(job.url), 0) - time.monotonic())
+                                        for job in pending)
+                            time.sleep(delay)
+                        continue
+                    timeout = None
+                    if pending and len(running) < workers:
+                        delays = [max(0, next_allowed.get(_hostname(job.url), 0) - time.monotonic())
+                                  for job in pending if _hostname(job.url) not in busy_hosts]
+                        if delays:
+                            timeout = min(delays)
+                    done, _ = wait(running, timeout=timeout, return_when=FIRST_COMPLETED)
+                    for future in done:
+                        kind, job, host = running.pop(future)
+                        if kind == "process":
+                            try:
+                                future.result()
+                                counts["updated"] += 1
+                            except Exception as exc:
+                                counts["failed"] += 1
+                                logger.warning(f"Image processing failed for show {job.show.id}: {exc}")
+                            continue
+                        busy_hosts.remove(host)
+                        next_allowed[host] = time.monotonic() + CHECK_DELAY
+                        try:
+                            result = future.result()
+                            next_allowed[host] = result.completed + (
+                                DOWNLOAD_DELAY if result.body_path is not None else CHECK_DELAY
+                            )
+                            if result.status in (301, 302, 303, 307, 308) and result.headers.get("location"):
+                                if job.redirects >= 30:
+                                    raise ValueError("Too many redirects")
+                                job.url = urljoin(job.url, result.headers["location"])
+                                _hostname(job.url)
+                                job.redirects += 1
+                                pending.append(job)
+                            elif result.status == 404:
+                                counts["missing"] += 1
+                                logger.warning(f"Missing image for show {job.show.id} at {job.url}")
+                            elif not 200 <= result.status < 300:
+                                raise ValueError(f"HTTP {result.status}")
+                            elif job.method == "HEAD":
+                                job.props = ImageProps(
+                                    headers=result.headers, base_name=job.show.slug,
+                                    folder=str(pathlib.Path(image_root) / job.show.slug),
+                                    local_modified=job.show.last_updt, url=job.show.image_url,
+                                    show_id=job.show.id,
+                                )
+                                if not job.props.needs_update:
+                                    counts["unchanged"] += 1
+                                else:
+                                    job.method = "GET"
+                                    job.url = job.show.image_url
+                                    job.redirects = 0
+                                    job.immediate = _hostname(job.url) == host
+                                    pending.appendleft(job)
+                            else:
+                                processing.append((job, result.body_path))
+                        except Exception as exc:
+                            counts["failed"] += 1
+                            logger.warning(f"Image request failed for show {job.show.id} at {job.url} ({host}): {exc}")
+            finally:
+                logger.info(
+                    f"Image scrape summary: checked={counts['checked']}, updated={counts['updated']}, "
+                    f"unchanged={counts['unchanged']}, missing={counts['missing']}, "
+                    f"failed={counts['failed']}, elapsed={time.monotonic() - started:.1f}s"
                 )
-                continue
-            props.req.raise_for_status()
+    return counts
 
-            if not props.needs_update:
-                time.sleep(1.5)
-                continue
 
-            _process_image(props, mySQL)
-            time.sleep(90)  # To avoid overloading the server with requests
-        except (requests.RequestException, UnidentifiedImageError, OSError) as e:
-            logger.warning(
-                f"Skipping image for show {show.id} at {show.image_url}: {e}"
-            )
+def scrape_images():
+    load_dotenv()
+    image_root = pathlib.Path(os.getenv("IMAGE_PATH")) / "shows"
+    image_root.mkdir(parents=True, exist_ok=True)
+    with (image_root / ".scrape-images.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            logger.warning("Image scrape already running for this image directory; skipping.")
+            return
+        database = MySQL()
+        _run_jobs(_all_shows(database), image_root, database)
 
 
 def _all_shows(mySQL: MySQL) -> list[Show]:
-    """
-    Selects data relevant to the image for all shows in the database.
-    """
-    shows = [Show(**row) for row in mySQL.get_show_images()]
-    return shows
-
-
-def _process_image(props: ImageProps, mySQL: MySQL):
-    """
-    Saves image url to disk in a series of responsive sizes,
-    calculates the dominant colours of the image,
-    and saves the results to the database.
-    """
-    with Image.open(_download_image(props)) as image:
-
-        image = ImageOps.exif_transpose(image)  # Correct orientation
-        image = image.convert("RGB")
-        _save_image_variations(props, image)
-
-    try:
-        props.dom_colours = dominant_colours(file_path(props, "jpg"))
-    except Exception as e:
-        logger.error(
-            f"Error calculating dominant image colours for show {props.show_id}: {e}"
-        )
-
-    mySQL.insert_image(props)
-
-
-def _download_image(props: ImageProps) -> bytes:
-    response = requests.get(props.url, stream=True, timeout=30)
-    response.raise_for_status()
-    response.raw.decode_content = True
-    return response.raw
+    return [Show(**row) for row in mySQL.get_show_images()]
 
 
 def _save_image_variations(props: ImageProps, image: Image.Image):

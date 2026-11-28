@@ -1,0 +1,192 @@
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+from PIL import Image
+
+from radio_scrape.radio_scrape import scrape_images as scraper
+
+
+class ImageScraperTests(unittest.TestCase):
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.root = Path(self.folder.name)
+
+    def tearDown(self):
+        self.folder.cleanup()
+
+    def show(self, show_id, url):
+        return scraper.Show(show_id, url, None, f"show-{show_id}")
+
+    def test_dispatcher_limits_hosts_and_continues_after_errors(self):
+        active = set()
+        lock = threading.Lock()
+        events = []
+        max_active = [0]
+
+        def request(job, temp_folder):
+            host = scraper._hostname(job.url)
+            with lock:
+                self.assertNotIn(host, active)
+                active.add(host)
+                max_active[0] = max(max_active[0], len(active))
+                events.append((job.show.id, job.method, host, time.monotonic()))
+            time.sleep(0.02)
+            with lock:
+                active.remove(host)
+            if job.show.id == 5:
+                return scraper.RequestResult(404, {}, completed=time.monotonic())
+            if host.startswith("source"):
+                return scraper.RequestResult(302, {"location": "https://shared.test/image"}, completed=time.monotonic())
+            if job.method == "HEAD":
+                return scraper.RequestResult(200, {}, completed=time.monotonic())
+            path = Path(temp_folder) / str(job.show.id)
+            path.write_bytes(b"image")
+            return scraper.RequestResult(200, {}, str(path), time.monotonic())
+
+        def process(props, body, image_root, database):
+            Path(body).unlink()
+
+        shows = [self.show(i, f"https://host{i}.test/image") for i in range(1, 6)]
+        shows += [self.show(6, "https://source1.test/image"), self.show(7, "https://source2.test/image")]
+        with patch.object(scraper, "_request", side_effect=request), \
+             patch.object(scraper, "_process_image", side_effect=process), \
+             patch.object(scraper, "CHECK_DELAY", 0.01), \
+             patch.object(scraper, "DOWNLOAD_DELAY", 0.04):
+            result = scraper._run_jobs(shows, self.root, object())
+        self.assertEqual(result["updated"], 6)
+        self.assertEqual(result["missing"], 1)
+        self.assertEqual(max_active[0], 4)
+        self.assertEqual(sum(host == "shared.test" for _, _, host, _ in events), 4)
+        for show_id in (1, 2, 3, 4):
+            methods = [method for sid, method, _, _ in events if sid == show_id]
+            self.assertEqual(methods, ["HEAD", "GET"])
+
+    def test_publishing_and_database_failure_restores_previous_files(self):
+        class Database:
+            fail = False
+            calls = 0
+
+            def insert_image(self, props):
+                self.calls += 1
+                if self.fail:
+                    raise RuntimeError("database failed")
+
+        database = Database()
+        image = Image.new("RGB", (10, 10), "red")
+        source = self.root / "input.png"
+        image.save(source)
+        props = scraper.ImageProps({}, "show-1", "", None, "https://example.test/a", 1)
+        target = self.root / "show-1"
+        target.mkdir()
+        (target / "old").write_text("original")
+        with patch.object(scraper, "dominant_colours", return_value=["#ff0000"]):
+            database.fail = True
+            with self.assertRaisesRegex(RuntimeError, "database failed"):
+                scraper._process_image(props, source, self.root, database)
+            self.assertEqual((target / "old").read_text(), "original")
+            image.save(source)
+            database.fail = False
+            scraper._process_image(props, source, self.root, database)
+        self.assertTrue((target / "show-1.jpg").is_file())
+        self.assertTrue((target / "show-1.webp").is_file())
+        self.assertEqual(database.calls, 2)
+
+    def test_cooldown_and_parallel_speedup(self):
+        events = []
+
+        def request(job, temp_folder):
+            events.append((job.show.id, job.method, scraper._hostname(job.url), time.monotonic()))
+            time.sleep(0.02)
+            if job.method == "HEAD":
+                return scraper.RequestResult(200, {}, completed=time.monotonic())
+            path = Path(temp_folder) / str(job.show.id)
+            path.write_bytes(b"image")
+            return scraper.RequestResult(200, {}, str(path), time.monotonic())
+
+        def process(props, body, image_root, database):
+            Path(body).unlink()
+
+        shows = [self.show(1, "https://same.test/a"), self.show(2, "https://same.test/b")]
+        shows += [self.show(i, f"https://host{i}.test/a") for i in range(3, 6)]
+        with patch.object(scraper, "_request", side_effect=request), \
+             patch.object(scraper, "_process_image", side_effect=process), \
+             patch.object(scraper, "CHECK_DELAY", 0.01), \
+             patch.object(scraper, "DOWNLOAD_DELAY", 0.08):
+            start = time.monotonic()
+            scraper._run_jobs(shows, self.root, object(), workers=1)
+            serial = time.monotonic() - start
+            events.clear()
+            start = time.monotonic()
+            scraper._run_jobs(shows, self.root, object(), workers=4)
+            parallel = time.monotonic() - start
+        same = [(sid, method, timestamp) for sid, method, host, timestamp in events if host == "same.test"]
+        self.assertEqual([(sid, method) for sid, method, _ in same],
+                         [(1, "HEAD"), (1, "GET"), (2, "HEAD"), (2, "GET")])
+        self.assertGreaterEqual(same[2][2] - same[1][2], 0.095)
+        self.assertLess(parallel, serial)
+
+    def test_redirect_loop_and_timeout_do_not_stop_other_hosts(self):
+        def request(job, temp_folder):
+            if job.show.id == 1:
+                return scraper.RequestResult(302, {"location": "/loop"}, completed=time.monotonic())
+            if job.show.id == 2:
+                raise scraper.requests.Timeout("timeout")
+            if job.method == "HEAD":
+                return scraper.RequestResult(200, {}, completed=time.monotonic())
+            body = Path(temp_folder) / "body"
+            body.write_bytes(b"image")
+            return scraper.RequestResult(200, {}, str(body), time.monotonic())
+
+        shows = [self.show(i, f"https://host{i}.test/a") for i in range(1, 4)]
+        with patch.object(scraper, "_request", side_effect=request), \
+             patch.object(scraper, "_process_image", side_effect=lambda props, body, root, db: Path(body).unlink()), \
+             patch.object(scraper, "CHECK_DELAY", 0), patch.object(scraper, "DOWNLOAD_DELAY", 0):
+            result = scraper._run_jobs(shows, self.root, object())
+        self.assertEqual(result["failed"], 2)
+        self.assertEqual(result["updated"], 1)
+
+    def test_invalid_image_preserves_existing_folder(self):
+        source = self.root / "bad"
+        source.write_bytes(b"not an image")
+        target = self.root / "show-1"
+        target.mkdir()
+        (target / "old").write_text("original")
+        props = scraper.ImageProps({}, "show-1", "", None, "https://example.test/a", 1)
+        with self.assertRaises(scraper.UnidentifiedImageError):
+            scraper._process_image(props, source, self.root, object())
+        self.assertEqual((target / "old").read_text(), "original")
+
+    def test_lock_prevents_second_run(self):
+        lockfile = self.root / "shows" / ".scrape-images.lock"
+        lockfile.parent.mkdir()
+        with lockfile.open("a") as lock:
+            scraper.fcntl.flock(lock, scraper.fcntl.LOCK_EX | scraper.fcntl.LOCK_NB)
+            with patch.dict("os.environ", {"IMAGE_PATH": str(self.root)}), \
+                 patch.object(scraper, "_all_shows") as fetch:
+                scraper.scrape_images()
+            fetch.assert_not_called()
+
+    def test_one_http_hop_spools_body_and_closes_response(self):
+        response = Mock()
+        response.__enter__ = Mock(return_value=response)
+        response.__exit__ = Mock(return_value=False)
+        response.status_code = 200
+        response.ok = True
+        response.is_redirect = False
+        response.headers = {"Content-Type": "image/jpeg"}
+        response.iter_content.return_value = [b"one", b"two"]
+        job = scraper.ImageJob(self.show(1, "https://example.test/a"),
+                               "https://example.test/a", method="GET")
+        with patch.object(scraper.requests, "request", return_value=response) as request:
+            result = scraper._request(job, self.root)
+        self.assertEqual(Path(result.body_path).read_bytes(), b"onetwo")
+        request.assert_called_once_with("GET", job.url, allow_redirects=False, stream=True, timeout=30)
+        response.__exit__.assert_called_once()
+
+
+if __name__ == "__main__":
+    unittest.main()
