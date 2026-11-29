@@ -46,7 +46,7 @@ Using docker is recommended to simplify development setup.
 - [Docker Desktop](https://www.docker.com/products/docker-desktop/)
 - [docker-compose](https://docs.docker.com/compose/install/) (if not included with Docker Desktop)
 
-<### Quick Start
+### Quick Start
 
 1. Set up your .env file
 
