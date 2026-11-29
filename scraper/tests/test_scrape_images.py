@@ -209,7 +209,10 @@ class ImageScraperTests(unittest.TestCase):
         with patch.object(scraper.requests, "request", return_value=response) as request:
             result = scraper._request(job, self.root)
         self.assertEqual(Path(result.body_path).read_bytes(), b"onetwo")
-        request.assert_called_once_with("GET", job.url, allow_redirects=False, stream=True, timeout=30)
+        request.assert_called_once_with(
+            "GET", job.url, headers={"User-Agent": scraper.USER_AGENT},
+            allow_redirects=False, stream=True, timeout=30,
+        )
         response.__exit__.assert_called_once()
 
 

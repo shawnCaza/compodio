@@ -29,6 +29,7 @@ from radio_scrape.radio_scrape.scraper_MySQL import MySQL
 logger.add("logs/radio_scrape.log", format="{time} {level} {message}", level="INFO")
 CHECK_DELAY = 1.5
 DOWNLOAD_DELAY = 90
+USER_AGENT = "Mozilla/5.0 (compatible; CompodioImageScraper/1.0; +https://www.compodio.com)"
 
 
 @dataclass
@@ -134,7 +135,8 @@ def _hostname(url):
 def _request(job, temporary_folder):
     """Make one HTTP hop. Redirects are scheduled by the dispatcher."""
     with requests.request(
-        job.method, job.url, allow_redirects=False, stream=True, timeout=30
+        job.method, job.url, headers={"User-Agent": USER_AGENT},
+        allow_redirects=False, stream=True, timeout=30
     ) as response:
         headers = requests.structures.CaseInsensitiveDict(response.headers)
         body_path = None
