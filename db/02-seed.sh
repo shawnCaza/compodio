@@ -34,3 +34,17 @@ for column_spec in "shows canonical_show_id" "episodes original_show_id"; do
         docker_process_sql -e "ALTER TABLE ${table_name} ADD COLUMN ${column_name} INT UNSIGNED DEFAULT NULL"
     fi
 done
+
+# Legacy exports can contain station navigation text in WWOZ descriptions.
+docker_process_sql --default-character-set=utf8mb4 <<'WWOZ_DESCRIPTIONS_SQL'
+SET @wwoz_description_footer = CONCAT(
+    '[[:space:]]*(Two[-– ]Week Archive[[:space:]]*:[[:space:]]*',
+    'hear recent episodes of this show on demand',
+    '([[:space:]]+(Support WWOZ[[:space:]]*[|][[:space:]]*Listen Live|Recent playlists from this show))?',
+    '|Support WWOZ[[:space:]]*[|][[:space:]]*Listen Live|Recent playlists from this show)[[:space:]]*$'
+);
+UPDATE shows
+SET `desc` = TRIM(REGEXP_REPLACE(`desc`, @wwoz_description_footer COLLATE utf8mb4_general_ci, '', 1, 0, 'i'))
+WHERE source = 'wwoz'
+    AND REGEXP_LIKE(`desc`, @wwoz_description_footer COLLATE utf8mb4_general_ci, 'i');
+WWOZ_DESCRIPTIONS_SQL
