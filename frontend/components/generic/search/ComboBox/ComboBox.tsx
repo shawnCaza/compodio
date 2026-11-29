@@ -1,5 +1,5 @@
 
-import React, {useState,  ReactNode } from "react";
+import React, {useState, useEffect, ReactNode } from "react";
 import { Show } from "../../../../hooks/queries/shows";
 import { IoSearchSharp, IoCloseSharp } from "react-icons/io5";
 import ResultListItem from "../ResultListItem/ResultListItem";
@@ -10,7 +10,9 @@ import styles from './ComboBox.module.scss'
 
 interface comboBoxProps {
     handleSearch: Function,
-    handleSelection: Function
+    handleSelection: Function,
+    onFocus: () => void,
+    loading: boolean
 }
 
 interface fuseResult{
@@ -33,9 +35,11 @@ const defineItemKey = (result:fuseResult | string | null) => {
 }
 
 
-function ComboBox ({handleSearch, handleSelection}:comboBoxProps) {
+function ComboBox ({handleSearch, handleSelection, onFocus, loading}:comboBoxProps) {
     
     const [inputItems, setInputItems] = useState<fuseResult[]>([])
+    const [searchText, setSearchText] = useState('');
+    useEffect(() => { setInputItems(handleSearch(searchText)); }, [handleSearch, searchText]);
     
     // if(!inputItems){return null}
     
@@ -57,10 +61,7 @@ function ComboBox ({handleSearch, handleSelection}:comboBoxProps) {
     toggleButtonId:"search-toggle-button",
     itemToString,
     onInputValueChange: ({ inputValue }) => {
-      setInputItems(
-        
-        handleSearch(inputValue)
-      )
+      setSearchText(inputValue ?? '');
     },
     onIsOpenChange: ({ selectedItem }) => {
       if (isOpen) {
@@ -98,7 +99,7 @@ function ComboBox ({handleSearch, handleSelection}:comboBoxProps) {
 
           <input
             className={styles.input}
-            {...getInputProps()}
+            {...getInputProps({ onFocus })}
             data-testid="combobox-input"
             placeholder="Search..."
           />
@@ -117,6 +118,7 @@ function ComboBox ({handleSearch, handleSelection}:comboBoxProps) {
           </button>
           }   
         </div>
+        {loading && <span role="status">Loading shows...</span>}
         {/* Result list */}
           
         <ul className={styles.dropdown}

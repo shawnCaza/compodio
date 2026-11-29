@@ -1,5 +1,5 @@
 import Head from 'next/head'
-import { useShowsQuery } from '../hooks/queries/shows';
+import { usePageShows } from '../hooks/queries/shows';
 import { useRecommendedShows } from '../hooks/useRecommendedShows';
 import { getTags } from '../hooks/queries/tags'; 
 import { dehydrate, QueryClient} from 'react-query';
@@ -24,13 +24,13 @@ import CardCollection from '../components/generic/layout/cardElements/cardCollec
 // }
 
 export default function Home() {
-  const shows = useShowsQuery();
+  const { data: shows, isLoading, isError, retry } = usePageShows('home');
 
   // if (!shows ){
   //   return;
   // }
 
-  const recommendedShows = useRecommendedShows();
+  const recommendedShows = useRecommendedShows(shows);
   
   return (
     <>
@@ -56,6 +56,8 @@ export default function Home() {
         }
 
         <ContentSection heading={'Recently Updated'} tag='h2'>
+            {isLoading && <p>Loading shows...</p>}
+            {isError && <p>Could not load shows. <button onClick={retry}>Retry</button></p>}
             <>
               {shows && 
                 <CardCollection cardDataCollection={shows.slice(0,15)}  CardContent={CardContent}  singleRow={true}/>         

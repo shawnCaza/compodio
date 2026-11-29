@@ -14,7 +14,7 @@ import ContentSection from '../../components/generic/layout/ContentSection/conte
 import CardCollection from '../../components/generic/layout/cardElements/cardCollection/CardCollection';
 import CardContent from '../../components/compodioSpecific/show/showCards/cardContent/CardContent';
 import FeedLinks from '../../components/compodioSpecific/show/podcastFeedLinks/feedLinks/FeedLinks'
-import { useShowsQuery } from '../../hooks/queries/shows';
+import { usePageShows } from '../../hooks/queries/shows';
 import TagsContainer from '../../components/generic/layout/cardElements/TagsContainer/TagsContainer';
 
 import styles from './showsPage.module.scss'
@@ -59,15 +59,17 @@ function LinkIcon({icon, label, txt, link=undefined }:LinkIconProps){
 export default function ShowPage() {
   const router = useRouter()
   const querySlug = router.query.slug as string
-  const shows = useShowsQuery();
+  const { data: shows, isLoading, isError, retry } = usePageShows('show', querySlug);
   const show = shows?.find(show => show.slug === querySlug);
   const showLength = useShowLength(show?.duration);
   // wrap show.desc in paragraph tags if not already present
   const htmlDesc = show?.desc && show.desc.match(/^<p>/) ? show.desc : `<p>${show?.desc}</p>`;
   
-  const recommendedShows = useRecommendedShows();
+  const recommendedShows = useRecommendedShows(shows);
   if (!show){
-    return null;
+    if (isLoading) return <p>Loading show...</p>;
+    if (isError) return <p>Could not load show. <button onClick={retry}>Retry</button></p>;
+    return <p>Show not found.</p>;
   }
 
   return (
