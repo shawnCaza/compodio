@@ -4,9 +4,9 @@ from typing import Annotated, Any
 from colormath.color_objects import LabColor, sRGBColor, HSLColor
 from colormath.color_conversions import convert_color
 from colormath.color_diff import delta_e_cie2000
-import cv2
 import numpy as np
 import numpy.typing as npt
+from PIL import Image
 from pydantic import Field
 from sklearn.cluster import KMeans
 
@@ -73,15 +73,10 @@ def dominant_colours(image_path: str, n_clusters: int = 3) -> list[str] | None:
 
 
 def _read_rgb_image(image_path: str) -> npt.NDArray:
-    # Load image and convert to numpy array of pixels data
-    # Shape of the array is (rows, columns, RGB pixel data)
-
-    image_BGR = cv2.imread(image_path)
-
-    if image_BGR is None:
-        raise FileNotFoundError(f"Could not read image file: {image_path}")
-
-    return cv2.cvtColor(image_BGR, cv2.COLOR_BGR2RGB)
+    with Image.open(image_path) as image:
+        image.draft("RGB", (256, 256))
+        image.thumbnail((256, 256), Image.Resampling.LANCZOS)
+        return np.array(image.convert("RGB"))
 
 
 def _2d_image_data(image: npt.NDArray[np.uint8]) -> npt.NDArray[np.uint8]:

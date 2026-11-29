@@ -91,9 +91,34 @@ class ImageScraperTests(unittest.TestCase):
             image.save(source)
             database.fail = False
             scraper._process_image(props, source, self.root, database)
-        self.assertTrue((target / "show-1.jpg").is_file())
-        self.assertTrue((target / "show-1.webp").is_file())
+        self.assertTrue((target / "show-1_10.jpg").is_file())
+        self.assertTrue((target / "show-1_10.webp").is_file())
+        self.assertFalse((target / "show-1.jpg").exists())
+        self.assertFalse((target / "show-1.webp").exists())
         self.assertEqual(database.calls, 2)
+
+    def test_responsive_variants_cover_sizes_and_extreme_aspect_ratios(self):
+        for width, height in ((10, 10), (2000, 2), (1, 2000), (800, 400)):
+            with self.subTest(width=width, height=height):
+                props = scraper.ImageProps({}, "show", str(self.root), None, "https://example.test", 1)
+                with Image.new("RGB", (width, height), "red") as image:
+                    scraper._save_image_variations(props, image)
+                self.assertTrue(props.sizes)
+                for size in props.sizes:
+                    self.assertGreaterEqual(size.h, 1)
+                    for extension in ("jpg", "webp"):
+                        self.assertTrue((self.root / f"show_{size.w}.{extension}").is_file())
+
+    def test_colour_thumbnail_bounds(self):
+        from radio_scrape.radio_scrape.image_colour import _read_rgb_image
+        for size in ((1024, 512), (512, 1024), (512, 512), (20, 10)):
+            with self.subTest(size=size):
+                path = self.root / "image.png"
+                Image.new("RGB", size, "red").save(path)
+                pixels = _read_rgb_image(str(path))
+                self.assertLessEqual(pixels.shape[0] * pixels.shape[1], 256 * 256)
+                self.assertLessEqual(pixels.shape[0], size[1])
+                self.assertLessEqual(pixels.shape[1], size[0])
 
     def test_cooldown_and_parallel_speedup(self):
         events = []

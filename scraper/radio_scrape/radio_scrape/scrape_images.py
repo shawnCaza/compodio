@@ -159,11 +159,11 @@ def _process_image(props, body_path, image_root, database):
     published = False
     try:
         props.folder = str(staging)
-        with Image.open(body_path) as image:
-            image = ImageOps.exif_transpose(image).convert("RGB")
-            _save_image_variations(props, image)
+        with Image.open(body_path) as source:
+            with ImageOps.exif_transpose(source).convert("RGB") as image:
+                _save_image_variations(props, image)
         try:
-            props.dom_colours = dominant_colours(file_path(props, "jpg"))
+            props.dom_colours = dominant_colours(file_path(props, "jpg", str(props.sizes[0].w)))
         except Exception as exc:
             logger.error(f"Error calculating dominant image colours for show {props.show_id}: {exc}")
 
@@ -331,7 +331,6 @@ def _all_shows(mySQL: MySQL) -> list[Show]:
 def _save_image_variations(props: ImageProps, image: Image.Image):
 
     _setup_save_folder(props)
-    _save_standard_images(props, image)
     props.sizes = list(_sizes(image))
     _save_responsive_images(props, image)
 
@@ -348,22 +347,14 @@ def _setup_save_folder(props: ImageProps):
         file.unlink()
 
 
-def _save_standard_images(props: ImageProps, image: Image.Image):
-    """
-    Saves a jpg and webp version of the image at the original size.
-    """
-
-    image.save(file_path(props, "webp"), "webp", lossless=0, quality=50)
-
-    image.save(file_path(props, "jpg"), "jpeg", optimize=True)
-
-
 def _sizes(image: Image.Image) -> Iterator[ImageDimensions]:
     """
     Calculates the Width and Height of the image for various responsive breakpoints.
     """
 
     responsive_widths = set(_responsive_widths(image))
+    if not responsive_widths:
+        responsive_widths.add(image.width)
 
     for new_w in sorted(responsive_widths, reverse=True):
 
@@ -371,7 +362,7 @@ def _sizes(image: Image.Image) -> Iterator[ImageDimensions]:
         current_h = image.size[1]
 
         decrease_percent = new_w / current_w
-        new_h = int(current_h * decrease_percent)
+        new_h = max(1, int(current_h * decrease_percent))
 
         yield ImageDimensions(w=new_w, h=new_h)
 
