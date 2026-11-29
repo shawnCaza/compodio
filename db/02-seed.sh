@@ -26,3 +26,11 @@ if [[ "${has_broadcast_host}" == 0 ]]; then
 ALTER TABLE episodes ADD COLUMN broadcast_host VARCHAR(150) DEFAULT NULL;
 SQL
 fi
+
+for column_spec in "shows canonical_show_id" "episodes original_show_id"; do
+    read -r table_name column_name <<< "${column_spec}"
+    count="$(docker_process_sql --batch --skip-column-names -e "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = '${table_name}' AND column_name = '${column_name}'")"
+    if [[ "${count}" == 0 ]]; then
+        docker_process_sql -e "ALTER TABLE ${table_name} ADD COLUMN ${column_name} INT UNSIGNED DEFAULT NULL"
+    fi
+done

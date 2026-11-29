@@ -1,4 +1,5 @@
 import tempfile
+from stat import S_IMODE
 import threading
 import time
 import unittest
@@ -95,6 +96,7 @@ class ImageScraperTests(unittest.TestCase):
         self.assertTrue((target / "show-1_10.webp").is_file())
         self.assertFalse((target / "show-1.jpg").exists())
         self.assertFalse((target / "show-1.webp").exists())
+        self.assertEqual(S_IMODE(target.stat().st_mode), 0o755)
         self.assertEqual(database.calls, 2)
 
     def test_responsive_variants_cover_sizes_and_extreme_aspect_ratios(self):
@@ -169,10 +171,64 @@ class ImageScraperTests(unittest.TestCase):
         shows = [self.show(i, f"https://host{i}.test/a") for i in range(1, 4)]
         with patch.object(scraper, "_request", side_effect=request), \
              patch.object(scraper, "_process_image", side_effect=lambda props, body, root, db: Path(body).unlink()), \
-             patch.object(scraper, "CHECK_DELAY", 0), patch.object(scraper, "DOWNLOAD_DELAY", 0):
+             patch.object(scraper, "CHECK_DELAY", 0), patch.object(scraper, "DOWNLOAD_DELAY", 0), \
+             patch.object(scraper, "BACKOFF_START", 0):
             result = scraper._run_jobs(shows, self.root, object())
         self.assertEqual(result["failed"], 2)
         self.assertEqual(result["updated"], 1)
+
+    def test_daily_limit_counts_redirects_and_survives_restart(self):
+        show = self.show(1, "https://example.test/first")
+        redirect = scraper.RequestResult(
+            302, {"location": "/next"}, completed=time.monotonic()
+        )
+        with patch.object(scraper, "DAILY_HOST_LIMIT", 2), \
+             patch.object(scraper, "CHECK_DELAY", 0), \
+             patch.object(scraper, "_request", return_value=redirect) as request:
+            result = scraper._run_jobs([show], self.root, object())
+            self.assertEqual(result["deferred"], 1)
+            self.assertEqual(request.call_count, 2)
+            result = scraper._run_jobs([show], self.root, object())
+            self.assertEqual(result["deferred"], 1)
+            self.assertEqual(request.call_count, 2)
+
+    def test_backoff_grows_persists_and_honours_retry_after(self):
+        path = self.root / "limits.sqlite3"
+        job = scraper.ImageJob(self.show(1, "https://example.test/image"), "https://example.test/image")
+        with scraper.closing(scraper.sqlite3.connect(path)) as connection:
+            limits = scraper.HostRequestLimits(connection)
+            limits.reserve("example.test", "2026-11-28", job)
+            with patch.object(scraper.time, "time", return_value=100):
+                self.assertEqual(limits.fail("example.test"), (1, 60))
+                self.assertEqual(limits.fail("example.test"), (2, 120))
+                self.assertEqual(limits.fail("example.test", "500"), (3, 500))
+        with scraper.closing(scraper.sqlite3.connect(path)) as connection:
+            limits = scraper.HostRequestLimits(connection)
+            with patch.object(scraper.time, "time", return_value=150):
+                self.assertEqual(limits.remaining_backoff("example.test"), 450)
+                limits.success("example.test")
+                self.assertEqual(limits.remaining_backoff("example.test"), 0)
+            with patch.object(scraper, "DAILY_HOST_LIMIT", 1):
+                self.assertTrue(limits.exhausted("example.test", "2026-11-28"))
+                self.assertFalse(limits.exhausted("example.test", "2026-11-29"))
+
+    def test_blocked_host_is_deferred_without_stalling_other_hosts(self):
+        shows = [self.show(i, f"https://blocked.test/{i}") for i in (1, 2, 3)]
+        shows.append(self.show(4, "https://healthy.test/image"))
+
+        def request(job, temp_folder):
+            status = 520 if scraper._hostname(job.url) == "blocked.test" else 404
+            return scraper.RequestResult(status, {}, completed=time.monotonic())
+
+        with patch.object(scraper, "_request", side_effect=request) as send, \
+             patch.object(scraper, "CHECK_DELAY", 0), \
+             patch.object(scraper, "BACKOFF_START", 0), \
+             patch.object(scraper, "HOST_FAILURE_LIMIT", 2):
+            result = scraper._run_jobs(shows, self.root, object())
+        self.assertEqual(send.call_count, 3)
+        self.assertEqual(result["failed"], 1)
+        self.assertEqual(result["missing"], 1)
+        self.assertEqual(result["deferred"], 2)
 
     def test_invalid_image_preserves_existing_folder(self):
         source = self.root / "bad"

@@ -48,6 +48,7 @@ CREATE TABLE `episodes` (
   `ai_desc2` varchar(2000) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL,
   `ai_title` varchar(150) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL,
   `broadcast_host` varchar(150) DEFAULT NULL,
+  `original_show_id` int unsigned DEFAULT NULL,
   PRIMARY KEY (`id`),
   UNIQUE KEY `show_id_2` (`show_id`,`ep_date`),
   KEY `show_id` (`show_id`)
@@ -112,6 +113,7 @@ CREATE TABLE `shows` (
   `duration` int DEFAULT NULL,
   `slug` varchar(300) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL,
   `lang` varchar(4) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL,
+  `canonical_show_id` int unsigned DEFAULT NULL,
   PRIMARY KEY (`id`),
   UNIQUE KEY `show_source` (`showName`,`source`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;

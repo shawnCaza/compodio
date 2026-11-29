@@ -36,6 +36,22 @@ import styles from './showsPage.module.scss'
 //     }
 //   }
 
+export async function getServerSideProps(context: { params?: { slug?: string } }) {
+  const slug = context.params?.slug;
+  const base = process.env.INTERNAL_API_URI || process.env.NEXT_PUBLIC_API_URI;
+  if (slug && base) {
+    try {
+      const response = await fetch(`${base}/show_alias.php?slug=${encodeURIComponent(slug)}`);
+      if (!response.ok) throw new Error('Alias lookup failed');
+      const alias = await response.json();
+      if (alias?.slug) return { redirect: { destination: `/shows/${encodeURIComponent(alias.slug)}`, permanent: true } };
+    } catch (error) {
+      console.error('Could not resolve show alias', error);
+    }
+  }
+  return { props: {} };
+}
+
 interface LinkIconProps {
   icon: React.ReactNode;
   label: string;

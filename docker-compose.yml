@@ -35,6 +35,8 @@ services:
       - api
       - image-init
     environment:
+      - NEXT_DOCKER_DEV=1
+      - INTERNAL_API_URI=http://api
       - NEXT_PUBLIC_API_URI=${NEXT_PUBLIC_API}
       - NEXT_PUBLIC_FEED_URI=${NEXT_PUBLIC_FEED}
       - NEXT_PUBLIC_IMAGE_SERVER_URI=${NEXT_PUBLIC_IMAGE_SERVER_URI}

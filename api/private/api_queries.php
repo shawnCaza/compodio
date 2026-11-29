@@ -63,6 +63,7 @@ function get_all_shows($now = null)
         ) eps 
         ON `shows`.`id` = `eps`.`show_id`
 
+        WHERE shows.canonical_show_id IS NULL
         ORDER BY newestEpDate DESC
     ;";
     $result = mysqli_query($db, $sql);

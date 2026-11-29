@@ -38,7 +38,13 @@ if (isset($_GET['id'])) {
         http_response_code(404);
         return;
     }
-    $episodes = get_eps_by_show_id($show_id, $show['source']);
+    if (!empty($show['canonical_show_id'])) {
+        $canonical = get_show_by_id((int)$show['canonical_show_id']);
+        $feed_base = rtrim(getenv('PUBLIC_FEED_URL') ?: (isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off' ? 'https://' : 'http://') . $_SERVER['HTTP_HOST'] . '/feed', '/');
+        header('Location: ' . $feed_base . '/' . $canonical['id'] . '/' . rawurlencode($canonical['slug']), true, 301);
+        return;
+    }
+    $episodes = get_eps_by_show_id($show_id, $show['source'], $show['slug'] === 'cfru-cfru-live');
     $rolling_archive = uses_rolling_archive($show['source']);
     $encoded_show_link = htmlspecialchars($show['internal_link'], ENT_QUOTES | ENT_XML1, 'UTF-8');
     $show_desc = htmlentities($show['desc'], ENT_XML1, 'UTF-8');
@@ -108,6 +114,10 @@ if (isset($_GET['id'])) {
             $ep_title .= " – {$edition_host}";
         }
 
+        if (!empty($ep['original_name'])) {
+            $ep_title = htmlspecialchars($ep['original_name'], ENT_QUOTES | ENT_XML1, 'UTF-8') . ' – ' . $ep_title;
+        }
+        $guid_slug = $ep['original_slug'] ?? $show['slug'];
         $ai_disclaimer = "[*** This description was auto-generated using AI. It's guaranteed to be *incorrect* on some level. We hope it's more useful than harmful. ***]";
 
         $ep_summary = (!empty($ep['ai_desc'])) ? "<br/><br/>" . nl2br(htmlentities($ep['ai_desc'], ENT_XML1, 'UTF-8')) . "<br/><br/>" .  $ai_disclaimer : '';
@@ -129,7 +139,7 @@ if (isset($_GET['id'])) {
                 <title>{$ep_title}</title>
                 <enclosure url='{$encoded_mp3_link}' length='{$file_size}' type='audio/mpeg'></enclosure>
                 <description><![CDATA[{$ep_desc}]]></description>
-                <guid isPermaLink='false'>{$show['slug']}-{$ep['id']}'</guid>
+                <guid isPermaLink='false'>{$guid_slug}-{$ep['id']}'</guid>
                 <itunes:duration>{$show['duration']}</itunes:duration>
                 <pubDate>{$ep_date}</pubDate>
              </item>

@@ -97,7 +97,17 @@ class MySQL:  # ------------------------------------------------------
             if "broadcast_host" in episode:
                 columns += ", broadcast_host"
                 values += (episode["broadcast_host"],)
+            if "original_show_id" in episode:
+                columns += ", original_show_id"
+                values += (episode["original_show_id"],)
             params = ", ".join(["%s"] * len(values))
+            if "original_show_id" in episode:
+                cursor.execute("SELECT ep_date, mp3 FROM episodes WHERE show_id = %s AND (ep_date = %s OR mp3 = %s)", (episode["show_id"], episode["ep_date"], episode["mp3"]))
+                existing = cursor.fetchall()
+                if existing:
+                    if not any(row["ep_date"] == episode["ep_date"] and row["mp3"] == (episode["mp3"].decode("utf-8") if isinstance(episode["mp3"], bytes) else episode["mp3"]) for row in existing):
+                        logging.warning("Conflicting CFRU Live recording at %s: %s", episode["ep_date"], episode["mp3"])
+                    return
             cursor.execute(
                 f"INSERT INTO episodes ({columns}) VALUES ({params}) ON DUPLICATE KEY UPDATE id = id",
                 values,

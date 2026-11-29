@@ -26,16 +26,15 @@ class CfruEps(scrapy.Spider):
         for show in self.show_results:
             yield scrapy.Request(
                 show["internal_link"],
-                meta={"id": show["id"], "show_name": show["showName"]},
+                meta={"id": show["canonical_show_id"] or show["id"], "original_show_id": show["id"] if show["canonical_show_id"] else None, "show_name": show["showName"]},
             )
 
     def parse(self, response):
 
         show_id = response.meta["id"]
 
+        all_eps_scraped = False
         for episode in response.css("div.archiveList-post"):
-
-            all_eps_scraped = False
 
             title = episode.xpath(
                 ".//div[contains(@class,'archive-title')]/text()"
@@ -59,13 +58,15 @@ class CfruEps(scrapy.Spider):
                 else:
                     most_recent_ep_date = None
 
-                if not most_recent_ep_date or ep_date > most_recent_ep_date:
+                if response.meta["original_show_id"] or not most_recent_ep_date or ep_date > most_recent_ep_date:
 
                     current_episode = EpisodeItem()
 
                     current_episode["mp3"] = episode.xpath(".//a/@href").get()
                     current_episode["show_id"] = show_id
                     current_episode["ep_date"] = ep_date
+                    if response.meta["original_show_id"]:
+                        current_episode["original_show_id"] = response.meta["original_show_id"]
 
                     yield current_episode
 
@@ -81,4 +82,4 @@ class CfruEps(scrapy.Spider):
 
             if next_relative_path is not None:
                 next_page = response.urljoin(next_relative_path)
-                yield scrapy.Request(next_page, callback=self.parse)
+                yield scrapy.Request(next_page, callback=self.parse, meta=response.meta.copy())

@@ -17,14 +17,15 @@ function get_show_by_id($show_id){
 
 }
 
-function get_eps_by_show_id($show_id, $source = null){
+function get_eps_by_show_id($show_id, $source = null, $full_archive = false){
 
     global $db;
-    $availability = uses_rolling_archive($source) ? " AND ep_date > '" . rolling_archive_cutoff($source) . "'" : "";
-    $sql = "select * from `episodes`
-    where show_id = {$show_id}{$availability}
-    order by `ep_date` desc
-    limit 100";
+    $availability = uses_rolling_archive($source) ? " AND episodes.ep_date > '" . rolling_archive_cutoff($source) . "'" : "";
+    $limit = $full_archive ? '' : 'LIMIT 100';
+    $sql = "SELECT episodes.*, original.showName AS original_name, original.slug AS original_slug
+    FROM episodes LEFT JOIN shows original ON original.id = episodes.original_show_id
+    WHERE episodes.show_id = {$show_id}{$availability}
+    ORDER BY episodes.ep_date DESC {$limit}";
     $result = mysqli_query($db, $sql);
     confirm_result_set($result);
     

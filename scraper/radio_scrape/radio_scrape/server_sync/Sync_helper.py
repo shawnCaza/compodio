@@ -71,11 +71,19 @@ class Sync_helper:
 
     def compress_folders(self, save_folder_base, folders_to_compress, compressed_file):
         print("compressing folder")
+
+        def public_directory_mode(member: tarfile.TarInfo) -> tarfile.TarInfo:
+            # Older scrapes may have published private staging directories.
+            if member.isdir():
+                member.mode |= 0o055
+            return member
+
         with tarfile.open(f"{save_folder_base}/{compressed_file}", "w:gz") as tar:
             for source_dir in folders_to_compress:
                 tar.add(
                     f"{save_folder_base}/{source_dir}",
                     arcname=os.path.basename(source_dir),
+                    filter=public_directory_mode,
                 )
 
     def connect(self):

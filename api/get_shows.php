@@ -20,7 +20,7 @@ foreach (array_keys(ROLLING_ARCHIVE_SECONDS) as $source) {
 }
 $expired = implode(' OR ', $expired);
 $membership = "(s.id IN ({$ids}) OR (s.slug IN ({$slugs}) AND e.mp3 IS NOT NULL AND NOT ({$expired})))";
-$filter = '1';
+$filter = 's.canonical_show_id IS NULL';
 if ($view === 'home') {
     $filter = "(s.id IN (SELECT recent.show_id FROM (SELECT show_id, MAX(ep_date) AS latest FROM episodes GROUP BY show_id ORDER BY latest DESC, show_id DESC LIMIT 15) recent) OR {$membership})";
 } elseif ($view === 'show') {
@@ -39,7 +39,7 @@ $sql = "SELECT s.`desc`, s.duration, s.email, s.ext_link, s.host, s.id, s.intern
     FROM shows s
     JOIN episodes e ON e.show_id = s.id AND e.ep_date = (SELECT MAX(e2.ep_date) FROM episodes e2 WHERE e2.show_id = s.id)
     LEFT JOIN show_images i ON i.show_id = s.id AND i.synched = 1
-    WHERE {$filter} ORDER BY e.ep_date DESC, s.id DESC";
+    WHERE s.canonical_show_id IS NULL AND {$filter} ORDER BY e.ep_date DESC, s.id DESC";
 $result = mysqli_query($db, $sql);
 if (!$result) {
     http_response_code(500);

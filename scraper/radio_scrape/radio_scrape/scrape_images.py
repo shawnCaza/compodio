@@ -5,10 +5,13 @@ import pathlib
 import math
 import fcntl
 import shutil
+import sqlite3
 import tempfile
 from collections import Counter, deque
 from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
-from datetime import datetime
+from contextlib import closing
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from dataclasses import dataclass, field
 from collections.abc import Iterator
 from urllib.parse import urljoin, urlsplit
@@ -29,6 +32,10 @@ from radio_scrape.radio_scrape.scraper_MySQL import MySQL
 logger.add("logs/radio_scrape.log", format="{time} {level} {message}", level="INFO")
 CHECK_DELAY = 1.5
 DOWNLOAD_DELAY = 90
+DAILY_HOST_LIMIT = 200
+BACKOFF_START = 60
+BACKOFF_MAX = 30 * 60
+HOST_FAILURE_LIMIT = 5
 USER_AGENT = "Mozilla/5.0 (compatible; CompodioImageScraper/1.0; +https://www.compodio.com)"
 
 
@@ -115,6 +122,7 @@ class ImageJob:
     redirects: int = 0
     props: ImageProps | None = None
     immediate: bool = False
+    retried: bool = False
 
 
 @dataclass
@@ -123,6 +131,71 @@ class RequestResult:
     headers: dict
     body_path: str | None = None
     completed: float = 0
+
+
+class HostRequestLimits:
+    """Persist request budgets and cooldowns across scraper runs."""
+
+    def __init__(self, connection):
+        self.connection = connection
+        connection.executescript("""
+            CREATE TABLE IF NOT EXISTS host_limits (
+                host TEXT PRIMARY KEY, day TEXT NOT NULL, requests INTEGER NOT NULL,
+                failures INTEGER NOT NULL, retry_at REAL NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS show_checks (
+                show_id INTEGER PRIMARY KEY, checked_at REAL NOT NULL
+            );
+        """)
+        self.hosts = {
+            host: (day, requests, failures, retry_at)
+            for host, day, requests, failures, retry_at in connection.execute(
+                "SELECT host, day, requests, failures, retry_at FROM host_limits"
+            )
+        }
+        self.last_checked = dict(connection.execute("SELECT show_id, checked_at FROM show_checks"))
+
+    def _save(self, host, state):
+        with self.connection:
+            self.connection.execute("REPLACE INTO host_limits VALUES (?, ?, ?, ?, ?)", (host, *state))
+        self.hosts[host] = state
+
+    def exhausted(self, host, day):
+        previous_day, requests, _, _ = self.hosts.get(host, ("", 0, 0, 0))
+        return previous_day == day and requests >= DAILY_HOST_LIMIT
+
+    def reserve(self, host, day, job):
+        previous_day, requests, failures, retry_at = self.hosts.get(host, ("", 0, 0, 0))
+        self._save(host, (day, (requests if previous_day == day else 0) + 1, failures, retry_at))
+        if job.method == "HEAD" and not job.redirects and not job.retried:
+            with self.connection:
+                self.connection.execute("REPLACE INTO show_checks VALUES (?, ?)", (job.show.id, time.time()))
+
+    def remaining_backoff(self, host):
+        return max(0, self.hosts.get(host, ("", 0, 0, 0))[3] - time.time())
+
+    def fail(self, host, retry_after=None):
+        day, requests, failures, _ = self.hosts[host]
+        failures += 1
+        delay = min(BACKOFF_MAX, BACKOFF_START * 2 ** min(failures - 1, HOST_FAILURE_LIMIT))
+        if failures >= HOST_FAILURE_LIMIT:
+            delay = BACKOFF_MAX
+        if retry_after:
+            try:
+                requested_delay = (
+                    int(retry_after) if retry_after.isdecimal()
+                    else parsedate_to_datetime(retry_after).timestamp() - time.time()
+                )
+                delay = max(delay, requested_delay)
+            except (ValueError, OverflowError, OSError):
+                pass
+        self._save(host, (day, requests, failures, time.time() + delay))
+        return failures, delay
+
+    def success(self, host):
+        day, requests, failures, _ = self.hosts[host]
+        if failures:
+            self._save(host, (day, requests, 0, 0))
 
 
 def _hostname(url):
@@ -169,6 +242,8 @@ def _process_image(props, body_path, image_root, database):
         except Exception as exc:
             logger.error(f"Error calculating dominant image colours for show {props.show_id}: {exc}")
 
+        # The published directory must be traversable by the image web server.
+        staging.chmod(0o755)
         if target.exists():
             backup = pathlib.Path(tempfile.mkdtemp(prefix=".image-backup-", dir=image_root))
             backup.rmdir()
@@ -194,14 +269,20 @@ def _process_image(props, body_path, image_root, database):
 
 
 def _run_jobs(shows, image_root, database, workers=4):
+    with closing(sqlite3.connect(pathlib.Path(image_root) / ".image-request-limits.sqlite3")) as state:
+        return _dispatch_jobs(shows, image_root, database, workers, HostRequestLimits(state))
+
+
+def _dispatch_jobs(shows, image_root, database, workers, limits):
     pending = deque()
     processing = deque()
     running = {}
     busy_hosts = set()
+    paused_hosts = set()
     next_allowed = {}
     counts = Counter()
     slug_counts = Counter(show.slug for show in shows if show.valid_data)
-    for show in shows:
+    for show in sorted(shows, key=lambda show: limits.last_checked.get(show.id, 0)):
         if not show.valid_data:
             continue
         if (slug_counts[show.slug] > 1 or show.slug in (".", "..")
@@ -217,22 +298,48 @@ def _run_jobs(shows, image_root, database, workers=4):
             counts["failed"] += 1
             continue
         pending.append(ImageJob(show, show.image_url))
-        counts["checked"] += 1
 
     started = time.monotonic()
+
+    def ready_in(job, host):
+        cooldown = 0 if job.immediate else next_allowed.get(host, 0) - time.monotonic()
+        return max(cooldown, limits.remaining_backoff(host))
+
+    def retry_request(job, host, error, retry_after=None):
+        failures, delay = limits.fail(host, retry_after)
+        logger.warning(f"Image request failed for show {job.show.id} at {job.url} ({host}): "
+                       f"{error}. Host backoff: {delay:.0f}s")
+        if failures >= HOST_FAILURE_LIMIT or delay > BACKOFF_MAX:
+            paused_hosts.add(host)
+            logger.warning(f"Deferring remaining image requests to {host} for this run.")
+        if job.retried:
+            counts["failed"] += 1
+        else:
+            job.retried = True
+            pending.appendleft(job)
+
     with tempfile.TemporaryDirectory(prefix=".image-downloads-", dir=image_root) as temporary_folder:
         with ThreadPoolExecutor(max_workers=workers) as executor:
             try:
                 while pending or processing or running:
-                    now = time.monotonic()
                     for _ in range(len(pending)):
                         if len(running) >= workers:
                             break
                         job = pending.popleft()
                         host = _hostname(job.url)
-                        if host in busy_hosts or (not job.immediate and now < next_allowed.get(host, 0)):
+                        day = datetime.now(timezone.utc).date().isoformat()
+                        if (host in paused_hosts or limits.exhausted(host, day)
+                                or limits.remaining_backoff(host) > BACKOFF_MAX):
+                            counts["deferred"] += 1
+                            continue
+                        if host in busy_hosts or ready_in(job, host) > 0:
                             pending.append(job)
                             continue
+                        limits.reserve(host, day, job)
+                        if limits.exhausted(host, day):
+                            logger.info(f"Daily image request limit reached for {host} ({DAILY_HOST_LIMIT}, UTC).")
+                        if job.method == "HEAD" and not job.redirects and not job.retried:
+                            counts["checked"] += 1
                         job.immediate = False
                         busy_hosts.add(host)
                         running[executor.submit(_request, job, temporary_folder)] = ("request", job, host)
@@ -243,13 +350,12 @@ def _run_jobs(shows, image_root, database, workers=4):
                         )
                     if not running:
                         if pending:
-                            delay = min(max(0, next_allowed.get(_hostname(job.url), 0) - time.monotonic())
-                                        for job in pending)
+                            delay = min(ready_in(job, _hostname(job.url)) for job in pending)
                             time.sleep(delay)
                         continue
                     timeout = None
                     if pending and len(running) < workers:
-                        delays = [max(0, next_allowed.get(_hostname(job.url), 0) - time.monotonic())
+                        delays = [ready_in(job, _hostname(job.url))
                                   for job in pending if _hostname(job.url) not in busy_hosts]
                         if delays:
                             timeout = min(delays)
@@ -268,6 +374,17 @@ def _run_jobs(shows, image_root, database, workers=4):
                         next_allowed[host] = time.monotonic() + CHECK_DELAY
                         try:
                             result = future.result()
+                        except requests.RequestException as exc:
+                            retry_request(job, host, exc)
+                            continue
+                        except Exception as exc:
+                            counts["failed"] += 1
+                            logger.warning(f"Image request failed for show {job.show.id} at {job.url} ({host}): {exc}")
+                            continue
+                        if result.status in (403, 408, 429) or 500 <= result.status < 600:
+                            retry_request(job, host, f"HTTP {result.status}", result.headers.get("retry-after"))
+                            continue
+                        try:
                             next_allowed[host] = result.completed + (
                                 DOWNLOAD_DELAY if result.body_path is not None else CHECK_DELAY
                             )
@@ -277,8 +394,10 @@ def _run_jobs(shows, image_root, database, workers=4):
                                 job.url = urljoin(job.url, result.headers["location"])
                                 _hostname(job.url)
                                 job.redirects += 1
+                                job.retried = False
                                 pending.append(job)
                             elif result.status == 404:
+                                limits.success(host)
                                 counts["missing"] += 1
                                 logger.warning(f"Missing image for show {job.show.id} at {job.url}")
                             elif not 200 <= result.status < 300:
@@ -291,14 +410,17 @@ def _run_jobs(shows, image_root, database, workers=4):
                                     show_id=job.show.id,
                                 )
                                 if not job.props.needs_update:
+                                    limits.success(host)
                                     counts["unchanged"] += 1
                                 else:
                                     job.method = "GET"
                                     job.url = job.show.image_url
                                     job.redirects = 0
+                                    job.retried = False
                                     job.immediate = _hostname(job.url) == host
                                     pending.appendleft(job)
                             else:
+                                limits.success(host)
                                 processing.append((job, result.body_path))
                         except Exception as exc:
                             counts["failed"] += 1
@@ -307,7 +429,8 @@ def _run_jobs(shows, image_root, database, workers=4):
                 logger.info(
                     f"Image scrape summary: checked={counts['checked']}, updated={counts['updated']}, "
                     f"unchanged={counts['unchanged']}, missing={counts['missing']}, "
-                    f"failed={counts['failed']}, elapsed={time.monotonic() - started:.1f}s"
+                    f"failed={counts['failed']}, deferred={counts['deferred']}, "
+                    f"elapsed={time.monotonic() - started:.1f}s"
                 )
     return counts
 
