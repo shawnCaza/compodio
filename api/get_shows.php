@@ -12,14 +12,42 @@ if (!in_array($view, ['home', 'tag', 'show', 'catalog'], true)) {
 }
 $now = time();
 $ids = '99,146,200,83,112,175,206,94,90,118,150,126,270053,270105,270056,270042,270114,269984,270100,159,193,1344,3033,270094,178,1491,270039,111,219,182,967602,270135,1638816';
-$slugs = "'cfro-accordion-noir','wmbr-near-and-far','wwoz-traditional-jazz-with-the-jazz-police'";
+$slugs = implode("','", [
+    '4zzz-indigi-briz',
+    '4zzz-brisbane-line',
+    '4zzz-queer-radio',
+    'cfrc-cfrc-club-takeover',
+    'cfro-accordion-noir',
+    'cjlo-psychs-in-the-sixty',
+    'ckdu-flow-chart',
+    'kfai-true-brit',
+    'kgnu-morning-magazine',
+    'kgnu-eclipse',
+    'kgnu-reggae-bloodlines',
+    'lyl-tocca-il-futuro',
+    'rdl-infomagazin',
+    'rinse-eclecticist',
+    'rinse-uncle-dugs',
+    'rinse-france-charlie-3000',
+    'rinse-france-camion-bazar',
+    'rinse-france-feadz',
+    'rinse-france-la-creole',
+    'uchile-estilo-nacional',
+    'wmbr-breakfast-of-champions',
+    'wwoz-the-rhythm-room-with-allan-alski-laskey',
+    'wwoz-the-freaknologist-lunatique-show-with-david-kunian',
+    'wwoz-soul-power-with-soul-sister',
+    'wwoz-soul-serenade-with-marc-stone',
+    'wwoz-traditional-jazz-with-the-jazz-police',
+]);
 $expired = [];
 foreach (array_keys(ROLLING_ARCHIVE_SECONDS) as $source) {
     $cutoff = rolling_archive_cutoff($source, $now);
     $expired[] = "(s.source = '{$source}' AND e.ep_date <= '{$cutoff}')";
 }
 $expired = implode(' OR ', $expired);
-$membership = "(s.id IN ({$ids}) OR (s.slug IN ({$slugs}) AND e.mp3 IS NOT NULL AND NOT ({$expired})))";
+$membership = "(s.id IN ({$ids}) OR (s.slug IN ('{$slugs}') AND JSON_LENGTH(i.sizes) > 0
+    AND e.mp3 IS NOT NULL AND NOT ({$expired})))";
 $filter = 's.canonical_show_id IS NULL';
 if ($view === 'home') {
     $filter = "(s.id IN (SELECT recent.show_id FROM (SELECT show_id, MAX(ep_date) AS latest FROM episodes GROUP BY show_id ORDER BY latest DESC, show_id DESC LIMIT 15) recent) OR {$membership})";

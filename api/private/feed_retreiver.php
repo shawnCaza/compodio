@@ -44,7 +44,7 @@ if (isset($_GET['id'])) {
         header('Location: ' . $feed_base . '/' . $canonical['id'] . '/' . rawurlencode($canonical['slug']), true, 301);
         return;
     }
-    $episodes = get_eps_by_show_id($show_id, $show['source'], $show['slug'] === 'cfru-cfru-live');
+    $episodes = get_eps_by_show_id($show_id, $show['source'], in_array($show['slug'], ['cfru-cfru-live', 'cfru-cfru-live-broadcasts'], true));
     $rolling_archive = uses_rolling_archive($show['source']);
     $encoded_show_link = htmlspecialchars($show['internal_link'], ENT_QUOTES | ENT_XML1, 'UTF-8');
     $show_desc = htmlentities($show['desc'], ENT_XML1, 'UTF-8');

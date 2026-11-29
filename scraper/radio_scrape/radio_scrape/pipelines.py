@@ -57,12 +57,13 @@ class SaveShow:
         mySQL = MySQL()
         mySQL.insert_show(show)
         if show['source'] == 'cfru':
-            from radio_scrape.radio_scrape.cfru_live import CANONICAL_NAME, CANONICAL_SLUG, is_live_performance
-            if is_live_performance(show['showName']):
+            from radio_scrape.radio_scrape.cfru_live import (CANONICAL_NAME, CANONICAL_SLUG, BROADCAST_NAME, BROADCAST_SLUG, is_live_performance, is_live_broadcast)
+            if is_live_performance(show['showName']) or is_live_broadcast(show['showName']):
+                name, slug = (BROADCAST_NAME, BROADCAST_SLUG) if is_live_broadcast(show['showName']) else (CANONICAL_NAME, CANONICAL_SLUG)
                 conn, cursor = mySQL.connect()
                 try:
-                    cursor.execute("INSERT INTO shows (showName, source, slug, host, duration, internal_link) VALUES (%s, 'cfru', %s, 'CFRU Live Team', 3600, %s) ON DUPLICATE KEY UPDATE id = id", (CANONICAL_NAME, CANONICAL_SLUG, 'https://www.cfru.ca/?s=CFRU%20Live%21&posttype_search=mcm_recording'))
-                    cursor.execute("SELECT id FROM shows WHERE source = 'cfru' AND showName = %s", (CANONICAL_NAME,))
+                    cursor.execute("INSERT INTO shows (showName, source, slug, host, duration, internal_link) VALUES (%s, 'cfru', %s, 'CFRU Live Team', 3600, %s) ON DUPLICATE KEY UPDATE id = id", (name, slug, 'https://www.cfru.ca/?s=CFRU%20Live&posttype_search=mcm_recording'))
+                    cursor.execute("SELECT id FROM shows WHERE source = 'cfru' AND showName = %s", (name,))
                     canonical_id = cursor.fetchone()['id']
                     cursor.execute("UPDATE shows SET canonical_show_id = %s WHERE source = 'cfru' AND showName = %s AND (canonical_show_id IS NULL OR canonical_show_id = %s)", (canonical_id, show['showName'], canonical_id))
                     conn.commit()

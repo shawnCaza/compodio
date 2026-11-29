@@ -76,3 +76,12 @@ Using docker is recommended to simplify development setup.
 - For development, code changes in the `frontend`, `api`, and `scraper` folders will be reflected in the running containers due to volume mounts.
 - If you encounter issues with environment variables, try restarting your terminal and running `docker-compose down` before `docker-compose up`.
 - Set `INTERNAL_API_URI` to the API address accessible from the Next.js server, and `PUBLIC_FEED_URL` to the public feed base URL when it cannot be derived from the incoming request.
+
+The separate CFRU Live Broadcasts feed groups CFRU Live event and election broadcasts. Preview or apply its migration with:
+
+```bash
+docker compose exec scraper python -m radio_scrape.radio_scrape.group_cfru_broadcasts
+docker compose exec scraper python -m radio_scrape.radio_scrape.group_cfru_broadcasts --apply
+```
+
+Exact duplicate recordings stay on their original alias records and appear once in the consolidated feed. Conflicting recordings stop the migration for review.
