@@ -44,7 +44,7 @@ SET @wwoz_description_footer = CONCAT(
     '|Support WWOZ[[:space:]]*[|][[:space:]]*Listen Live|Recent playlists from this show)[[:space:]]*$'
 );
 UPDATE shows
-SET `desc` = TRIM(REGEXP_REPLACE(`desc`, @wwoz_description_footer COLLATE utf8mb4_general_ci, '', 1, 0, 'i'))
+SET `desc` = TRIM(REGEXP_REPLACE(`desc`, CONVERT(@wwoz_description_footer USING utf8mb4) COLLATE utf8mb4_general_ci, '', 1, 0, 'i'))
 WHERE source = 'wwoz'
-    AND REGEXP_LIKE(`desc`, @wwoz_description_footer COLLATE utf8mb4_general_ci, 'i');
+    AND REGEXP_LIKE(`desc`, CONVERT(@wwoz_description_footer USING utf8mb4) COLLATE utf8mb4_general_ci, 'i');
 WWOZ_DESCRIPTIONS_SQL

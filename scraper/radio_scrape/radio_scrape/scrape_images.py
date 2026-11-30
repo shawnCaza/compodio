@@ -32,7 +32,7 @@ from radio_scrape.radio_scrape.scraper_MySQL import MySQL
 logger.add("logs/radio_scrape.log", format="{time} {level} {message}", level="INFO")
 CHECK_DELAY = 1.5
 DOWNLOAD_DELAY = 90
-DAILY_HOST_LIMIT = 200
+DAILY_HOST_LIMIT = 12
 BACKOFF_START = 60
 BACKOFF_MAX = 30 * 60
 HOST_FAILURE_LIMIT = 5

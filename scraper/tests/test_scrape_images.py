@@ -172,6 +172,7 @@ class ImageScraperTests(unittest.TestCase):
         with patch.object(scraper, "_request", side_effect=request), \
              patch.object(scraper, "_process_image", side_effect=lambda props, body, root, db: Path(body).unlink()), \
              patch.object(scraper, "CHECK_DELAY", 0), patch.object(scraper, "DOWNLOAD_DELAY", 0), \
+             patch.object(scraper, "DAILY_HOST_LIMIT", 50), \
              patch.object(scraper, "BACKOFF_START", 0):
             result = scraper._run_jobs(shows, self.root, object())
         self.assertEqual(result["failed"], 2)
