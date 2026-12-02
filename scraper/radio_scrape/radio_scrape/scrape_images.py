@@ -36,6 +36,7 @@ DAILY_HOST_LIMIT = 12
 BACKOFF_START = 60
 BACKOFF_MAX = 30 * 60
 HOST_FAILURE_LIMIT = 5
+DIRECT_IMAGE_DOWNLOAD_HOSTS = {"kfai.org", "www.kfai.org"}
 USER_AGENT = "Mozilla/5.0 (compatible; CompodioImageScraper/1.0; +https://www.compodio.com)"
 
 
@@ -124,6 +125,10 @@ class ImageJob:
     immediate: bool = False
     retried: bool = False
 
+    @property
+    def is_initial_request(self):
+        return self.props is None and not self.redirects and not self.retried
+
 
 @dataclass
 class RequestResult:
@@ -167,7 +172,7 @@ class HostRequestLimits:
     def reserve(self, host, day, job):
         previous_day, requests, failures, retry_at = self.hosts.get(host, ("", 0, 0, 0))
         self._save(host, (day, (requests if previous_day == day else 0) + 1, failures, retry_at))
-        if job.method == "HEAD" and not job.redirects and not job.retried:
+        if job.is_initial_request:
             with self.connection:
                 self.connection.execute("REPLACE INTO show_checks VALUES (?, ?)", (job.show.id, time.time()))
 
@@ -292,12 +297,15 @@ def _dispatch_jobs(shows, image_root, database, workers, limits):
             counts["failed"] += 1
             continue
         try:
-            _hostname(show.image_url)
+            host = _hostname(show.image_url)
         except ValueError as exc:
             logger.warning(f"Skipping image for show {show.id}: {exc}")
             counts["failed"] += 1
             continue
-        pending.append(ImageJob(show, show.image_url))
+        method = "HEAD"
+        if show.last_updt is None and host in DIRECT_IMAGE_DOWNLOAD_HOSTS:
+            method = "GET"
+        pending.append(ImageJob(show, show.image_url, method=method))
 
     started = time.monotonic()
 
@@ -338,7 +346,7 @@ def _dispatch_jobs(shows, image_root, database, workers, limits):
                         limits.reserve(host, day, job)
                         if limits.exhausted(host, day):
                             logger.info(f"Daily image request limit reached for {host} ({DAILY_HOST_LIMIT}, UTC).")
-                        if job.method == "HEAD" and not job.redirects and not job.retried:
+                        if job.is_initial_request:
                             counts["checked"] += 1
                         job.immediate = False
                         busy_hosts.add(host)
@@ -402,14 +410,18 @@ def _dispatch_jobs(shows, image_root, database, workers, limits):
                                 logger.warning(f"Missing image for show {job.show.id} at {job.url}")
                             elif not 200 <= result.status < 300:
                                 raise ValueError(f"HTTP {result.status}")
-                            elif job.method == "HEAD":
-                                job.props = ImageProps(
-                                    headers=result.headers, base_name=job.show.slug,
-                                    folder=str(pathlib.Path(image_root) / job.show.slug),
-                                    local_modified=job.show.last_updt, url=job.show.image_url,
-                                    show_id=job.show.id,
-                                )
-                                if not job.props.needs_update:
+                            else:
+                                if job.props is None:
+                                    job.props = ImageProps(
+                                        headers=result.headers, base_name=job.show.slug,
+                                        folder=str(pathlib.Path(image_root) / job.show.slug),
+                                        local_modified=job.show.last_updt, url=job.show.image_url,
+                                        show_id=job.show.id,
+                                    )
+                                if job.method == "GET":
+                                    limits.success(host)
+                                    processing.append((job, result.body_path))
+                                elif not job.props.needs_update:
                                     limits.success(host)
                                     counts["unchanged"] += 1
                                 else:
@@ -419,9 +431,6 @@ def _dispatch_jobs(shows, image_root, database, workers, limits):
                                     job.retried = False
                                     job.immediate = _hostname(job.url) == host
                                     pending.appendleft(job)
-                            else:
-                                limits.success(host)
-                                processing.append((job, result.body_path))
                         except Exception as exc:
                             counts["failed"] += 1
                             logger.warning(f"Image request failed for show {job.show.id} at {job.url} ({host}): {exc}")

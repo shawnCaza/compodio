@@ -32,6 +32,7 @@ class CfruEps(scrapy.Spider):
     def parse(self, response):
 
         show_id = response.meta["id"]
+        show_name = response.meta["show_name"]
 
         all_eps_scraped = False
         for episode in response.css("div.archiveList-post"):
@@ -40,11 +41,18 @@ class CfruEps(scrapy.Spider):
                 ".//div[contains(@class,'archive-title')]/text()"
             ).get()
 
+            if not title:
+                continue
+
+            # The Trail Mix archive search also returns the separate Trail Mix Radio show.
+            if show_name == "Trail Mix" and title.rpartition(" – ")[0].strip() != show_name:
+                continue
+
             # cfru playist is sometimes mashed into other shows (title will contain a '+'). They all show up in the ordinary cfru archive page. Don't want to duplicate episodes across shows.
 
             if (
-                response.meta["show_name"] in title
-                and not (response.meta["show_name"] == "CFRU Playlist" and "+" in title)
+                show_name in title
+                and not (show_name == "CFRU Playlist" and "+" in title)
                 and not "Rebroadcast" in title
             ):
 
