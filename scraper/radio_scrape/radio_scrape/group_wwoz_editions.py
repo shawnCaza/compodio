@@ -8,15 +8,21 @@ from radio_scrape.radio_scrape.scraper_MySQL import MySQL
 from radio_scrape.radio_scrape.wwoz_series import SOURCE, series_edition, series_show
 
 
-def group_editions(cursor, apply):
-    cursor.execute("SELECT id, showName, internal_link FROM shows WHERE source = %s", (SOURCE,))
+def group_editions(cursor, apply, series_name=None):
+    cursor.execute("SELECT id, showName, internal_link, canonical_show_id FROM shows WHERE source = %s", (SOURCE,))
     shows = cursor.fetchall()
     by_name = {show["showName"]: show["id"] for show in shows}
     by_edition = {
         show["id"]: edition
         for show in shows
         if (edition := series_edition(show["internal_link"])) is not None
+        and (series_name is None or edition[0].name == series_name)
     }
+    for show in shows:
+        if show["id"] in by_edition and show["canonical_show_id"] is not None:
+            series, _ = by_edition[show["id"]]
+            if show["canonical_show_id"] != by_name.get(series.name):
+                raise RuntimeError(f"{show['showName']} already points to a different show.")
     cursor.execute(
         """SELECT episodes.id, episodes.show_id, episodes.ep_date
            FROM episodes JOIN shows ON shows.id = episodes.show_id
@@ -55,9 +61,17 @@ def group_editions(cursor, apply):
                     ),
                 )
                 by_name[series.name] = cursor.lastrowid
+        aliases = [
+            (by_name[series.name], show_id)
+            for show_id, (series, _) in by_edition.items()
+            if series.name in by_name
+        ]
+        if aliases:
+            cursor.executemany("UPDATE shows SET canonical_show_id = %s WHERE id = %s", aliases)
         if moves:
             cursor.executemany(
-                "UPDATE episodes SET show_id = %s, broadcast_host = %s WHERE id = %s",
+                """UPDATE episodes SET original_show_id = COALESCE(original_show_id, show_id),
+                   show_id = %s, broadcast_host = %s WHERE id = %s""",
                 [(by_name[series.name], host, ep_id) for ep_id, series, host in moves],
             )
 
@@ -66,6 +80,7 @@ def group_editions(cursor, apply):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--series", help="Only migrate editions of this shared show.")
     parser.add_argument("--apply", action="store_true", help="Add the episode host column and move existing WWOZ episodes.")
     args = parser.parse_args()
 
@@ -74,10 +89,13 @@ def main():
     try:
         db.use_compodio_DB(cursor)
         if args.apply:
+            cursor.execute("SELECT GET_LOCK('community-podcast-show-scrape', 0) AS acquired")
+            if cursor.fetchone()["acquired"] != 1:
+                raise RuntimeError("A station scrape or migration is running.")
             cursor.execute("SHOW COLUMNS FROM episodes LIKE 'broadcast_host'")
             if cursor.fetchone() is None:
                 cursor.execute("ALTER TABLE episodes ADD COLUMN broadcast_host VARCHAR(150) DEFAULT NULL")
-        episodes, series = group_editions(cursor, args.apply)
+        episodes, series = group_editions(cursor, args.apply, args.series)
         if args.apply:
             connection.commit()
         action = "Moved" if args.apply else "Would move"

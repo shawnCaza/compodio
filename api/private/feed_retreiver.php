@@ -109,7 +109,7 @@ if (isset($_GET['id'])) {
         } else {
             $ep_title = $ep_human_date;
         }
-        if ($show['source'] === 'wwoz' && !empty($ep['broadcast_host'])) {
+        if ($show['source'] === 'wwoz' && empty($ep['original_name']) && !empty($ep['broadcast_host'])) {
             $edition_host = htmlspecialchars($ep['broadcast_host'], ENT_QUOTES | ENT_XML1, 'UTF-8');
             $ep_title .= " – {$edition_host}";
         }
@@ -135,12 +135,13 @@ if (isset($_GET['id'])) {
         }
         $encoded_mp3_link = htmlspecialchars($mp3_url, ENT_QUOTES | ENT_XML1, 'UTF-8');
         $file_size = $use_ckut_redirect ? max(0, (int) $ep['file_size']) : $ep['file_size'];
+        $duration = $show['duration'] === null ? '' : "<itunes:duration>{$show['duration']}</itunes:duration>";
         echo "<item>
                 <title>{$ep_title}</title>
                 <enclosure url='{$encoded_mp3_link}' length='{$file_size}' type='audio/mpeg'></enclosure>
                 <description><![CDATA[{$ep_desc}]]></description>
                 <guid isPermaLink='false'>{$guid_slug}-{$ep['id']}'</guid>
-                <itunes:duration>{$show['duration']}</itunes:duration>
+                {$duration}
                 <pubDate>{$ep_date}</pubDate>
              </item>
              ";

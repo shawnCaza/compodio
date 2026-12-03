@@ -93,6 +93,8 @@ from radio_scrape.radio_scrape.spiders.wwoz import (
     WwozShowsSpider,
 )
 from radio_scrape.radio_scrape.scraper_MySQL import MySQL
+from radio_scrape.radio_scrape.group_wwoz_editions import group_editions
+from radio_scrape.radio_scrape.wwoz_series import OVERNIGHT
 
 
 SEQUENCER_LOCK = "community-podcast-show-scrape"
@@ -203,6 +205,11 @@ def main():
                 "A station scrape is already running. Skipping this scheduled run."
             )
             return
+
+        if not args.cjlo_only:
+            database.use_compodio_DB(cursor)
+            group_editions(cursor, apply=True, series_name=OVERNIGHT.name)
+            connection.commit()
 
         process = CrawlerProcess(get_project_settings())
         failures = []

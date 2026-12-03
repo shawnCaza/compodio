@@ -1,7 +1,7 @@
-type seconds = number | undefined;
+type seconds = number | null | undefined;
 
 export function useShowLength(duration:seconds) {
-    if (duration === undefined) {return null}
+    if (duration == null) {return null}
     //if duration is longer than or equal to 1 hour, return hours otherwise return minutes
   
     if(duration > 3600){

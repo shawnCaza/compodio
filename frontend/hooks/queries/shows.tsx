@@ -6,7 +6,7 @@ const responseLifetimes = new WeakMap<Show[], number>();
 
 export interface Show {
   desc: string | null;
-  duration: number;
+  duration: number | null;
   email: string | null;
   ext_link: string | null;
   host: string | null;

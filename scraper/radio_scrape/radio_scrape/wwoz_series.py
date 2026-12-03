@@ -1,4 +1,4 @@
-"""WWOZ's verified weekday series and their scheduled editions."""
+"""WWOZ's verified series and their scheduled editions."""
 
 from dataclasses import dataclass
 from urllib.parse import urlsplit
@@ -15,13 +15,14 @@ SCHEDULE_URL = f"https://{STATION_HOST}/schedule"
 class Series:
     name: str
     description: str
-    duration: int
+    duration: int | None
 
 
 JAX = Series("Jazz from Jax Brewery", "WWOZ's weekday afternoon jazz program.", 10800)
 MORNING = Series("The Morning Set", "WWOZ's weekday morning contemporary jazz program.", 10800)
 NEW_ORLEANS = Series("New Orleans Music Show", "WWOZ's weekday midday New Orleans music program.", 10800)
 TRADITIONAL = Series("Traditional Jazz", "WWOZ's weekday morning traditional jazz program.", 7200)
+OVERNIGHT = Series("Overnight Music", "WWOZ's overnight music broadcasts.", None)
 
 # Match official program slugs, so unrelated shows and weekend editions keep
 # their existing identities even when the display titles are similar.
@@ -46,6 +47,14 @@ EDITIONS = {
     "traditional-jazz-with-tom-saunders": (TRADITIONAL, "Tom Saunders"),
     "traditional-jazz-with-sally-young": (TRADITIONAL, "Sally Young"),
     "traditional-jazz-with-jazz-police": (TRADITIONAL, "The Jazz Police"),
+    "overnight-music-monday": (OVERNIGHT, None),
+    "overnight-music-tuesday": (OVERNIGHT, None),
+    "over-night-music-with-d-rootzmaster-mid-3am": (OVERNIGHT, "D Rootzmaster"),
+    "over-night-music-with-d-rootzmaster-3am-6am": (OVERNIGHT, "D Rootzmaster"),
+    "overnight-music-thursday": (OVERNIGHT, None),
+    "overnight-music-friday": (OVERNIGHT, None),
+    "overnight-music-saturday": (OVERNIGHT, None),
+    "overnight-music-sunday": (OVERNIGHT, None),
 }
 
 
