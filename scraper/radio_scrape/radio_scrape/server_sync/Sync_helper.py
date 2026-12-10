@@ -44,6 +44,9 @@ class Sync_helper:
             f"-p{local_password}",
             "--protocol=TCP",
             f"-P {docker_db_port}",
+            # Browsing history belongs to the serving database, not the catalog export.
+            f"--ignore-table={local_database}.show_interactions",
+            f"--ignore-table={local_database}.tag_searches",
             local_database,
         ]
         # Add tables if specified

@@ -1,3 +1,4 @@
+import { recordInteraction } from '../../../../../functions/showInteractions';
 interface showFeedUrl{
     showId: string,
     slug: string | null,
@@ -24,7 +25,7 @@ function RssLink({showId, slug, showName}:showFeedUrl) {
 
                     <span className="screen-reader-text">Copy RSS Podcast Subscription link:</span>
 
-                    <CopyButton toCopy={feedLink} setDisplayCopiedMessage={setDisplayCopiedMessage} linkTitle="Copy RSS Podcast Subscription link">
+                    <CopyButton onCopied={() => recordInteraction(showId, 'subscribe')} toCopy={feedLink} setDisplayCopiedMessage={setDisplayCopiedMessage} linkTitle="Copy RSS Podcast Subscription link">
                         <IoLogoRss/>
                     </CopyButton>
                    

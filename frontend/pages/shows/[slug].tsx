@@ -9,7 +9,8 @@ import {IoTimeSharp} from 'react-icons/io5';
 
 import ShowImgContainer from '../../components/compodioSpecific/show/showPage/ImgContainer/ShowImgContainer';
 import { useShowLength } from '../../components/compodioSpecific/show/hooks/useShowLength';
-import { useRecommendedShows } from '../../hooks/useRecommendedShows';
+import { recordInteraction } from '../../functions/showInteractions';
+import { useSuggestions } from '../../hooks/useSuggestions';
 import ContentSection from '../../components/generic/layout/ContentSection/contentSection';
 import CardCollection from '../../components/generic/layout/cardElements/cardCollection/CardCollection';
 import CardContent from '../../components/compodioSpecific/show/showCards/cardContent/CardContent';
@@ -52,20 +53,24 @@ export async function getServerSideProps(context: { params?: { slug?: string } }
   return { props: {} };
 }
 
+
 interface LinkIconProps {
   icon: React.ReactNode;
   label: string;
   txt: string;
   link?: string;
+  onActivate?: () => void;
 }
 
-function LinkIcon({icon, label, txt, link=undefined }:LinkIconProps){
+function LinkIcon({icon, label, txt, link=undefined, onActivate }:LinkIconProps){
   return (
     <div className={styles.iconAndTextContainer}>
       
           <span className={styles.linkIcon} role='presentation'>{icon}</span>
           <span className='screen-reader-text'>{label}:</span> 
-          {link && <a className={styles.iconTxt} href={link} target='_blank' rel="noreferrer">{txt}</a> }
+          {link && <a onClick={onActivate}
+            onAuxClick={event => { if (event.button === 1) onActivate?.(); }}
+            className={styles.iconTxt} href={link} target='_blank' rel="noreferrer">{txt}</a> }
           {!link && <span className={styles.iconTxt}>{txt}</span>}
          
     </div>
@@ -81,7 +86,7 @@ export default function ShowPage() {
   // wrap show.desc in paragraph tags if not already present
   const htmlDesc = show?.desc && show.desc.match(/^<p>/) ? show.desc : `<p>${show?.desc}</p>`;
   
-  const recommendedShows = useRecommendedShows(shows);
+  const suggestions = useSuggestions(shows, show?.id ?? null);
   if (!show){
     if (isLoading) return <p>Loading show...</p>;
     if (isError) return <p>Could not load show. <button onClick={retry}>Retry</button></p>;
@@ -120,7 +125,7 @@ export default function ShowPage() {
           
           {show.host && <LinkIcon icon={<IoPeopleSharp/>} label='Host' txt={show.host} />}
           
-          <LinkIcon icon={<GoGlobe/>} label='Website' txt={`${show.source.toUpperCase()}`} link={show.internal_link} />
+          <LinkIcon icon={<GoGlobe/>} label='Website' txt={`${show.source.toUpperCase()}`} link={show.internal_link} onActivate={() => recordInteraction(show.id, 'station')} />
       
           
           {showLength && 
@@ -135,9 +140,9 @@ export default function ShowPage() {
 
 
     </div>
-    {recommendedShows.length > 0 &&
-      <ContentSection heading='Recommended' tag='h2'>
-        <CardCollection cardDataCollection={recommendedShows} CardContent={CardContent} singleRow={true} />
+    {suggestions.length > 0 &&
+      <ContentSection heading='You might also like' tag='h2'>
+        <CardCollection cardDataCollection={suggestions} CardContent={CardContent} singleRow={true} />
       </ContentSection>
     }
     </>

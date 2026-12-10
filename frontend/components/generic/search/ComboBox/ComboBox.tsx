@@ -51,10 +51,11 @@ function ComboBox ({handleSearch, handleSelection, onFocus, loading}:comboBoxPro
     getInputProps,
     highlightedIndex,
     getItemProps,
-    selectedItem,
+    closeMenu,
     selectItem,
   } = useCombobox({
     items: inputItems,
+    selectedItem: null,
     labelId:"search-label",
     inputId:"search-input",
     menuId:"search-autocomplete-menu",
@@ -99,7 +100,16 @@ function ComboBox ({handleSearch, handleSelection, onFocus, loading}:comboBoxPro
 
           <input
             className={styles.input}
-            {...getInputProps({ onFocus })}
+            {...getInputProps({
+              onFocus,
+              onKeyDown: event => {
+                if (event.key === 'Enter' && !event.nativeEvent.isComposing && highlightedIndex < 0 && searchText.trim()) {
+                  event.preventDefault();
+                  closeMenu();
+                  handleSelection(searchText);
+                }
+              },
+            })}
             data-testid="combobox-input"
             placeholder="Search..."
           />
@@ -124,7 +134,7 @@ function ComboBox ({handleSearch, handleSelection, onFocus, loading}:comboBoxPro
         <ul className={styles.dropdown}
           {...getMenuProps()}
         >
-          {isOpen && inputItems.length > 1 &&
+          {isOpen && inputItems.length > 0 &&
             inputItems.map((result, index) => (
               
               <ResultListItem 

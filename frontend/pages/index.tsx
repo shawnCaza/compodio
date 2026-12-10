@@ -1,6 +1,6 @@
 import Head from 'next/head'
 import { usePageShows } from '../hooks/queries/shows';
-import { useRecommendedShows } from '../hooks/useRecommendedShows';
+import { useSuggestions } from '../hooks/useSuggestions';
 import { getTags } from '../hooks/queries/tags'; 
 import { dehydrate, QueryClient} from 'react-query';
 import { Server, Client } from "react-hydration-provider";
@@ -30,7 +30,7 @@ export default function Home() {
   //   return;
   // }
 
-  const recommendedShows = useRecommendedShows(shows);
+  const suggestions = useSuggestions(shows);
   
   return (
     <>
@@ -49,9 +49,9 @@ export default function Home() {
           
         </ContentSection> 
         
-        {recommendedShows.length > 0 &&
-          <ContentSection heading='Recommended' tag='h2'>
-            <CardCollection cardDataCollection={recommendedShows} CardContent={CardContent} singleRow={true} />
+        {suggestions.length > 0 &&
+          <ContentSection heading='Suggestions' tag='h2'>
+            <CardCollection cardDataCollection={suggestions} CardContent={CardContent} singleRow={true} />
           </ContentSection>
         }
 

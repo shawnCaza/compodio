@@ -17,7 +17,7 @@ function FeedLinks({showId, slug, showName, extFeeds}:FlexRowProps) {
                   extFeeds && JSON.parse(extFeeds).map((extFeed:{link: string, feedType: string}) =>
                     // display extFeed only if it is not 'rss'
                     extFeed.feedType !== 'rss' && extFeed.feedType !== 'apple_video' &&
-                        <ExtLink key={extFeed.link} extFeed={extFeed} />
+                        <ExtLink key={extFeed.link} showId={showId} extFeed={extFeed} />
 
                 )}
 
