@@ -42,6 +42,7 @@ from radio_scrape.radio_scrape.spiders.kfai import (
     KfaiEpisodesSpider,
     KfaiShowsSpider,
 )
+from radio_scrape.radio_scrape.spiders.wzbc import WZBC_SETTINGS, WzbcShowsSpider, WzbcEpisodesSpider
 from radio_scrape.radio_scrape.spiders.kzsu import (
     KZSU_SETTINGS,
     KzsuEpisodesSpider,
@@ -171,6 +172,9 @@ def crawl_stations(process, cjlo_only, wwoz_only=False, wwoz_programs=None):
         yield process.crawl(UchileShowsSpider)
         yield deferLater(reactor, UC_SETTINGS["DOWNLOAD_DELAY"], lambda: None)
         yield process.crawl(UchileEpisodesSpider)
+        yield process.crawl(WzbcShowsSpider)
+        yield deferLater(reactor, WZBC_SETTINGS["DOWNLOAD_DELAY"], lambda: None)
+        yield process.crawl(WzbcEpisodesSpider)
         yield process.crawl(KzsuShowsSpider)
         yield deferLater(reactor, KZSU_SETTINGS["DOWNLOAD_DELAY"], lambda: None)
         yield process.crawl(KzsuEpisodesSpider)

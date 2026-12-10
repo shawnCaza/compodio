@@ -8,6 +8,7 @@ const ROLLING_ARCHIVE_SECONDS = [
     'kgnu' => 14 * 24 * 60 * 60,
     'cfrc' => 42 * 24 * 60 * 60,
     'kfai' => 14 * 24 * 60 * 60,
+    'wzbc' => 14 * 24 * 60 * 60,
     'kzsu' => 14 * 24 * 60 * 60,
 ];
 

@@ -129,7 +129,7 @@ if (isset($_GET['id'])) {
             $mp3_url = ckut_enclosure_url($ep['id']);
         } elseif (!in_array($show['source'], [
             'cjlo', 'rinse', 'rinse-france', 'swu', 'wwoz', 'wmbr', 'cfro',
-            'wcbn', 'ckdu', 'kgnu', 'refuge', 'cfrc', '4zzz', 'kfai', 'uchile', 'kzsu', 'lyl', 'rdl',
+            'wcbn', 'ckdu', 'kgnu', 'refuge', 'cfrc', '4zzz', 'kfai', 'uchile', 'wzbc', 'kzsu', 'lyl', 'rdl',
         ], true)) {
             $mp3_url = str_replace("%3A", ":", implode('/', array_map('rawurlencode', explode('/', $mp3_url))));
         }

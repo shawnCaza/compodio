@@ -1,28 +1,23 @@
-import scrapy
 from scrapy.crawler import CrawlerProcess
-from twisted.internet import reactor
-from twisted.internet import defer
-from scrapy.crawler import CrawlerRunner
-from scrapy.utils.log import configure_logging
 from scrapy.utils.project import get_project_settings
-from ext_site import ExtSiteSpider
-from radio_scrape.radio_scrape.server_sync.sync_compodio_data_to_server import sync_db
 
-setting = get_project_settings()
-
-process = CrawlerProcess(setting)
-
-@defer.inlineCallbacks
-def crawl_seq():
-    global process
-
-    yield process.crawl(ExtSiteSpider)
-
-crawl_seq()
+from radio_scrape.radio_scrape.podcast_service_search import (
+    search_external_podcast_services,
+)
+from radio_scrape.radio_scrape.spiders.ext_site import ExtSiteSpider
 
 
-process.start() # the script will block here until the crawling is finished
+def main():
+    process = CrawlerProcess(get_project_settings())
+    failures = []
+    process.crawl(ExtSiteSpider).addErrback(failures.append)
+    process.start()  # Wait for the crawl and its pipelines to finish.
+    if failures:
+        failures[0].raiseException()
 
-# sync_db()
+    search_external_podcast_services()
+    print("done")
 
-print("done")
+
+if __name__ == "__main__":
+    main()
