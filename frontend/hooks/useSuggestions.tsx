@@ -7,8 +7,8 @@ const torontoCalendar = new Intl.DateTimeFormat('en-CA', {
   timeZone: 'America/Toronto', year: 'numeric', month: '2-digit', day: '2-digit',
 });
 
-export function useSuggestions(shows?: Show[], current?: string | null): Show[] {
-  const [result, setResult] = useState<{ current?: string | null; cards: Show[] }>();
+export function useSuggestions(shows?: Show[], current?: string | null) {
+  const [result, setResult] = useState<{ current?: string | null; cards?: Show[] }>();
   useEffect(() => {
     if (current === null) return; // The show route is still resolving its canonical ID.
     const controller = new AbortController();
@@ -26,7 +26,7 @@ export function useSuggestions(shows?: Show[], current?: string | null): Show[] 
         const cards: Show[] = await response.json();
         if (!controller.signal.aborted) setResult({ current, cards });
       } catch {
-        if (!controller.signal.aborted) setResult(undefined);
+        if (!controller.signal.aborted) setResult({ current });
       }
     };
     // Defer until after mount so a discarded Strict Mode effect cannot record a view.
@@ -48,5 +48,6 @@ export function useSuggestions(shows?: Show[], current?: string | null): Show[] 
     });
     return shuffleArray(candidates).slice(0, 15);
   }, [shows, current]);
-  return result && result.current === current ? result.cards : fallback;
+  const settled = result !== undefined && result.current === current;
+  return { cards: (settled && result.cards) || fallback, isLoading: !settled };
 }

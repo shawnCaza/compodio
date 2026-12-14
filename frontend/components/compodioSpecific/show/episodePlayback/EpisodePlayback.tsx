@@ -3,9 +3,10 @@ import type { ReactNode } from 'react';
 import { IoCloseSharp } from 'react-icons/io5';
 import type { ShowEpisode } from '../../../../hooks/queries/showEpisodes';
 import EpDate from '../epDate/EpDate';
+import FavouriteButton from '../favourites/FavouriteButton';
 import styles from './EpisodePlayback.module.scss';
 
-type PlaybackEpisode = ShowEpisode & { showName: string };
+type PlaybackEpisode = ShowEpisode & { showId: string; showName: string };
 type PlayEpisode = (episode: PlaybackEpisode) => void;
 
 const EpisodePlaybackContext = createContext<PlayEpisode>(() => {});
@@ -54,14 +55,17 @@ export function EpisodePlayback({ children }: { children: ReactNode }) {
       <footer className={styles.player} hidden={!episode} aria-label="Episode player">
         <div className={styles.controls}>
           {episode &&
-            <p id="playing-episode" className={styles.recording}>
-              <strong>{episode.showName}</strong>
-              <span><EpDate dtStr={episode.date} /></span>
-            </p>
+            <div className={styles.recording}>
+              <div className={styles.recordingTitle}>
+                <strong id="playing-show-name">{episode.showName}</strong>
+                <FavouriteButton showId={episode.showId} showName={episode.showName} />
+              </div>
+              <span id="playing-episode-date"><EpDate dtStr={episode.date} /></span>
+            </div>
           }
           <audio
             ref={audioRef}
-            aria-labelledby={episode ? 'playing-episode' : undefined}
+            aria-labelledby={episode ? 'playing-show-name playing-episode-date' : undefined}
             controls
             preload="none"
             onError={() => setPlaybackFailed(true)}

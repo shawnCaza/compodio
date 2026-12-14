@@ -15,8 +15,33 @@ $now = time();
 $expired = expired_audio_condition($now);
 $membership = curated_show_condition($expired);
 $filter = 's.canonical_show_id IS NULL';
+$home_membership = null;
+$favourite_ids = [];
 if ($view === 'home') {
     $filter = "(s.id IN (SELECT recent.show_id FROM (SELECT show_id, MAX(ep_date) AS latest FROM episodes GROUP BY show_id ORDER BY latest DESC, show_id DESC LIMIT 15) recent) OR {$membership})";
+    if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+        header('Cache-Control: private, no-store');
+        $submitted_ids = $_POST['favourite_ids'] ?? '';
+        if (!is_string($submitted_ids)) {
+            http_response_code(400);
+            echo json_encode(['error' => 'Invalid favourite show IDs']);
+            exit;
+        }
+        foreach ($submitted_ids === '' ? [] : explode(',', $submitted_ids) as $id) {
+            $validated_id = filter_var($id, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 4294967295]]);
+            if ($validated_id === false) {
+                http_response_code(400);
+                echo json_encode(['error' => 'Invalid favourite show IDs']);
+                exit;
+            }
+            $favourite_ids[$validated_id] = true;
+        }
+        $home_membership = $filter;
+        if ($favourite_ids) {
+            $ids_sql = implode(',', array_keys($favourite_ids));
+            $filter = "({$home_membership} OR s.id IN ({$ids_sql}))";
+        }
+    }
 } elseif ($view === 'show') {
     $slug = $_GET['slug'] ?? '';
     $escaped_slug = mysqli_real_escape_string($db, $slug);
@@ -25,7 +50,7 @@ if ($view === 'home') {
     $tag = mysqli_real_escape_string($db, $_GET['tag'] ?? '');
     $filter = "EXISTS (SELECT 1 FROM show_tags st JOIN all_tags t ON t.id = st.tag_id WHERE st.show_id = s.id AND BINARY t.tag = BINARY '{$tag}')";
 }
-$sql = show_cards_sql($filter, $expired, $membership, $view === 'show');
+$sql = show_cards_sql($filter, $expired, $membership, $view === 'show', $home_membership);
 $result = mysqli_query($db, $sql);
 if (!$result) {
     http_response_code(500);
@@ -33,6 +58,19 @@ if (!$result) {
     exit;
 }
 $shows = mysqli_fetch_all($result, MYSQLI_ASSOC);
+if ($home_membership !== null) {
+    $home = [];
+    $favourites = [];
+    foreach ($shows as $show) {
+        $on_home = (bool) $show['on_home'];
+        unset($show['on_home']);
+        $show = show_card_description_text($show);
+        if ($on_home) $home[] = $show;
+        if (isset($favourite_ids[$show['id']])) $favourites[] = $show;
+    }
+    echo json_encode(['shows' => $home, 'favourites' => $favourites]);
+    exit;
+}
 $cache_seconds = 600;
 $toronto = new DateTimeZone('America/Toronto');
 foreach ($shows as $show) {

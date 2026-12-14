@@ -1,60 +1,63 @@
-import Head from 'next/head'
-import { useCatalog, usePageShows } from '../hooks/queries/shows';
+import Head from 'next/head';
+import type { ReactNode } from 'react';
+import { useHomeShows } from '../hooks/queries/shows';
+import type { Show } from '../hooks/queries/shows';
 import { useSuggestions } from '../hooks/useSuggestions';
-import { getTags } from '../hooks/queries/tags'; 
-import { dehydrate, QueryClient} from 'react-query';
-import { Server, Client } from "react-hydration-provider";
 import ContentSection from '../components/generic/layout/ContentSection/contentSection';
 import CardContent from '../components/compodioSpecific/show/showCards/cardContent/CardContent';
 import CardCollection from '../components/generic/layout/cardElements/cardCollection/CardCollection';
 import { useFavouritesStore } from '../stores/favouritesStore';
- 
-// export async function getServerSideProps() {
-//   const queryClient = new QueryClient();
+import styles from './Home.module.scss';
 
-//   await Promise.all([
-//     queryClient.prefetchQuery('tags', getTags),
-//     queryClient.prefetchQuery('shows', getShows)
-//   ]);
-
-//   return {
-//     props: {
-//       dehydratedState: dehydrate(queryClient),
-//     },
-//   }
-// }
-
-function FavouritesSection({ showIds }: { showIds: string[] }) {
-  const catalog = useCatalog();
-  const ids = new Set(showIds);
-  // The catalogue is ordered by latest episode date, newest first.
-  const favourites = catalog.data?.filter(show => ids.has(String(show.id)));
-
-  if (favourites?.length === 0) return null;
-
+function ShowRow({ title, shows, loading, error }: {
+  title: string;
+  shows: Show[];
+  loading: boolean;
+  error?: ReactNode;
+}) {
   return (
-    <ContentSection heading="Favourites" tag="h2">
-      {catalog.isLoading && <p role="status">Loading favourites…</p>}
-      {!favourites && catalog.isError &&
-        <p role="status">Could not load favourites. <button type="button" onClick={() => catalog.refetch()}>Retry</button></p>
-      }
-      {favourites &&
-        <CardCollection cardDataCollection={favourites} CardContent={CardContent} singleRow={true} />
-      }
+    <ContentSection heading={title} tag="h2">
+      <div className={styles.row}>
+        {shows.length > 0 && <CardCollection cardDataCollection={shows} CardContent={CardContent} singleRow />}
+        {loading && shows.length === 0 &&
+          <>
+            <p className="screen-reader-text" role="status">Loading {title.toLowerCase()}…</p>
+            <div className={styles.placeholders} aria-hidden="true">
+              <span />
+              <span />
+              <span />
+              <span />
+            </div>
+          </>
+        }
+        {error}
+      </div>
     </ContentSection>
   );
 }
 
 export default function Home() {
-  const { data: shows, isLoading, isError, retry } = usePageShows('home');
   const favouriteIds = useFavouritesStore(state => state.showIds);
+  const favouritesHydrated = useFavouritesStore(state => state.isHydrated);
+  const home = useHomeShows(favouriteIds, favouritesHydrated);
+  const { cards: suggestions, isLoading: suggestionsLoading } = useSuggestions(home.data?.shows);
 
-  // if (!shows ){
-  //   return;
-  // }
+  const ids = new Set(favouriteIds);
+  // Cards already visible on the homepage can move into Favourites on the same click.
+  const favouritesById = new Map<string, Show>();
+  for (const show of [...suggestions, ...(home.data?.shows ?? []), ...(home.data?.favourites ?? [])]) {
+    const id = String(show.id);
+    if (ids.has(id)) favouritesById.set(id, show);
+  }
+  const favourites = Array.from(favouritesById.values()).sort((a, b) =>
+    b.newestEpDate.localeCompare(a.newestEpDate) || Number(b.id) - Number(a.id)
+  );
+  const homeLoading = !home.data && !home.isError;
+  const favouritesLoading = !favouritesHydrated || (favouriteIds.length > 0 && homeLoading);
+  const favouritesError = favouriteIds.length > favourites.length && home.isError;
+  const showFavourites = favourites.length > 0 || favouritesLoading || favouritesError;
+  const showSuggestions = suggestions.length > 0 || suggestionsLoading || homeLoading;
 
-  const suggestions = useSuggestions(shows);
-  
   return (
     <>
       <Head>
@@ -64,32 +67,40 @@ export default function Home() {
         <link rel="icon" href="/favicon.ico" />
       </Head>
       <main>
-      <ContentSection heading={'Putting the Podcast in Community Radio'} tag='h1' centered={true} readingWidth={true}>
-            
-            <p className='balanced'>
-              Compodio simplifies access to community radio online. We generate podcast feeds for shows in need, and provide search and categorization features.
-            </p>         
-          
-        </ContentSection> 
+        <ContentSection heading="Putting the Podcast in Community Radio" tag="h1" centered readingWidth>
+          <p className="balanced">
+            Compodio simplifies access to community radio online. We generate podcast feeds for shows in need, and provide search and categorization features.
+          </p>
+        </ContentSection>
 
-        {favouriteIds.length > 0 && <FavouritesSection showIds={favouriteIds} />}
-        
-        {suggestions.length > 0 &&
-          <ContentSection heading='Suggestions' tag='h2'>
-            <CardCollection cardDataCollection={suggestions} CardContent={CardContent} singleRow={true} />
-          </ContentSection>
+        {showFavourites &&
+          <div className={favouritesHydrated ? undefined : styles.pendingFavourites}>
+            <ShowRow
+              title="Favourites"
+              shows={favourites}
+              loading={favouritesLoading}
+              error={favouritesError &&
+                <p role="status">
+                  Could not load favourites. <button type="button" onClick={() => home.refetch()}>Retry</button>
+                </p>
+              }
+            />
+          </div>
         }
 
-        <ContentSection heading={'Recently Updated'} tag='h2'>
-            {isLoading && <p>Loading shows...</p>}
-            {isError && <p>Could not load shows. <button onClick={retry}>Retry</button></p>}
-            <>
-              {shows && 
-                <CardCollection cardDataCollection={shows.slice(0,15)}  CardContent={CardContent}  singleRow={true}/>         
-              }
-            </>
-        </ContentSection>    
+        {showSuggestions &&
+          <ShowRow title="Suggestions" shows={suggestions} loading={suggestionsLoading || homeLoading} />
+        }
+
+        <ShowRow
+          title="Recently Updated"
+          shows={home.data?.shows.slice(0, 15) ?? []}
+          loading={homeLoading}
+          error={home.isError && !home.data &&
+            <p role="status">Could not load shows. <button type="button" onClick={() => home.refetch()}>Retry</button></p>
+          }
+        />
       </main>
     </>
-  )
+  );
 }

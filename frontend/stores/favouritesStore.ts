@@ -1,6 +1,10 @@
 import { create } from 'zustand';
 
-const storageKey = 'compodio:favourites';
+export const favouritesStorageKey = 'compodio:favourites';
+
+function isShowId(id: unknown): id is string {
+  return typeof id === 'string' && /^[1-9][0-9]{0,9}$/.test(id) && Number(id) <= 4294967295;
+}
 
 interface SavedFavourites {
   showIds: string[];
@@ -26,13 +30,13 @@ export const useFavouritesStore = create<FavouritesState>((set, get) => ({
 
     let saved: Partial<SavedFavourites> | null = null;
     try {
-      saved = JSON.parse(window.localStorage.getItem(storageKey) ?? 'null');
+      saved = JSON.parse(window.localStorage.getItem(favouritesStorageKey) ?? 'null');
     } catch {
       // The controls still work for the current session when storage is unavailable.
     }
     const showIds = saved?.showIds;
     set({
-      showIds: Array.isArray(showIds) ? showIds.filter(id => typeof id === 'string') : [],
+      showIds: Array.isArray(showIds) ? Array.from(new Set(showIds.filter(isShowId))) : [],
       hasSeenNotice: saved?.hasSeenNotice === true,
       isHydrated: true,
     });
@@ -50,7 +54,7 @@ export const useFavouritesStore = create<FavouritesState>((set, get) => ({
     };
     set({ ...saved, noticeOpen: state.noticeOpen || firstSave });
     try {
-      window.localStorage.setItem(storageKey, JSON.stringify(saved));
+      window.localStorage.setItem(favouritesStorageKey, JSON.stringify(saved));
     } catch {
       // Keep the in-memory favourites when storage is unavailable.
     }
