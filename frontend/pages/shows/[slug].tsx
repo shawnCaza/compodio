@@ -81,7 +81,7 @@ function LinkIcon({icon, label, txt, link=undefined, onActivate }:LinkIconProps)
   )
 }
 
-function EpisodePlayRow({ episode, showName }: { episode: ShowEpisode; showName: string }) {
+function EpisodePlayRow({ episode, showId, showName }: { episode: ShowEpisode; showId: string; showName: string }) {
   const playEpisode = useEpisodePlayback();
   const dateId = `episode-date-${episode.id}`;
   const playLabelId = `play-episode-${episode.id}`;
@@ -89,7 +89,7 @@ function EpisodePlayRow({ episode, showName }: { episode: ShowEpisode; showName:
   return (
     <div className={styles.episodePlayRow}>
       <button type="button" aria-labelledby={`${playLabelId} ${dateId}`}
-        onClick={() => playEpisode({ ...episode, showName })}>
+        onClick={() => playEpisode({ ...episode, showId, showName })}>
         <span id={playLabelId} className="screen-reader-text">Play episode from</span>
         <IoPlaySharp aria-hidden="true" />
       </button>
@@ -123,7 +123,7 @@ function OlderEpisodes({ showId, showName, preview }: {
         <ol className={styles.episodeList}>
           {episodes.map(episode => (
             <li key={episode.id} className={styles.episode}>
-              <EpisodePlayRow episode={episode} showName={showName} />
+              <EpisodePlayRow episode={episode} showId={showId} showName={showName} />
             </li>
           ))}
         </ol>
@@ -151,7 +151,7 @@ export default function ShowPage() {
   const episodePreview = useShowEpisodes(show?.id ?? '', false, Boolean(show));
   const latestEpisode = episodePreview.data?.episodes[0];
   
-  const suggestions = useSuggestions(shows, show?.id ?? null);
+  const { cards: suggestions } = useSuggestions(shows, show?.id ?? null);
   if (!show){
     if (isLoading) return <p>Loading show...</p>;
     if (isError) return <p>Could not load show. <button onClick={retry}>Retry</button></p>;
@@ -185,7 +185,7 @@ export default function ShowPage() {
         {latestEpisode &&
           <section className={`${styles.episode} ${styles.latestEpisode}`} aria-labelledby="latest-episode-heading">
             <h2 id="latest-episode-heading">Latest episode</h2>
-            <EpisodePlayRow episode={latestEpisode} showName={show.showName} />
+            <EpisodePlayRow episode={latestEpisode} showId={show.id} showName={show.showName} />
           </section>
         }
 

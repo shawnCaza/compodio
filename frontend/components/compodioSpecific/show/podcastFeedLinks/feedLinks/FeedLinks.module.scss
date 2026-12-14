@@ -11,8 +11,3 @@
   align-items: center;
   gap: 10px;
 }
-
-.favouriteButton[aria-pressed='true'] {
-  color: var(--brand-colour);
-  fill: currentColor;
-}

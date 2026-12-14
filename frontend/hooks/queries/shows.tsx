@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useMemo } from 'react';
 import { useQuery, useQueryClient } from 'react-query';
 
 export const showsStaleTime = () => 600000;
@@ -25,18 +25,57 @@ export interface Show {
   recommended: string | number;
 }
 
+function cacheLifetime(response: Response) {
+  const maxAge = response.headers.get('Cache-Control')?.match(/max-age=(\d+)/i);
+  return maxAge ? Number(maxAge[1]) * 1000 : showsStaleTime();
+}
+
 async function fetchShows(view: string, parameter?: string): Promise<Show[]> {
   const params = new URLSearchParams({ view });
   if (parameter !== undefined) params.set(view === 'tag' ? 'tag' : 'slug', parameter);
   const response = await fetch(`${process.env.NEXT_PUBLIC_API_URI}/get_shows.php?${params}`);
   if (!response.ok) throw new Error('Could not load shows');
   const shows: Show[] = await response.json();
-  const maxAge = response.headers.get('Cache-Control')?.match(/max-age=(\d+)/i);
-  responseLifetimes.set(shows, maxAge ? Number(maxAge[1]) * 1000 : showsStaleTime());
+  responseLifetimes.set(shows, cacheLifetime(response));
   return shows;
 }
 
 export const getShows = () => fetchShows('catalog');
+
+interface HomeShows {
+  shows: Show[];
+  favourites: Show[];
+}
+
+export function useHomeShows(favouriteIds: string[], enabled: boolean) {
+  const ids = favouriteIds.slice().sort().join(',');
+  const key = useMemo(() => ['homeShows', ids], [ids]);
+  const client = useQueryClient();
+  const query = useQuery(key, async ({ signal }): Promise<HomeShows> => {
+    if (!ids) return { shows: await fetchShows('home'), favourites: [] };
+
+    const response = await fetch(`${process.env.NEXT_PUBLIC_API_URI}/get_shows.php?view=home`, {
+      method: 'POST',
+      body: new URLSearchParams({ favourite_ids: ids }),
+      signal,
+    });
+    if (!response.ok) throw new Error('Could not load shows');
+    const data = await response.json();
+    if (!Array.isArray(data?.shows) || !Array.isArray(data?.favourites)) {
+      throw new Error('Invalid homepage show list');
+    }
+    return data;
+  }, { enabled, keepPreviousData: true, staleTime: showsStaleTime(), retry: 1 });
+
+  useEffect(() => {
+    if (!query.data || query.isPreviousData) return;
+    const lifetime = responseLifetimes.get(query.data.shows) ?? showsStaleTime();
+    const delay = Math.max(1000, query.dataUpdatedAt + lifetime - Date.now());
+    const timer = window.setTimeout(() => client.invalidateQueries(key, { exact: true }), delay);
+    return () => window.clearTimeout(timer);
+  }, [client, key, query.data, query.dataUpdatedAt, query.isPreviousData]);
+  return query;
+}
 
 export function useCatalog(enabled = true) {
   const client = useQueryClient();
@@ -55,12 +94,12 @@ export function useShowsQuery() {
   return useCatalog().data;
 }
 
-export function usePageShows(view: 'home' | 'tag' | 'show', parameter?: string, allowCachedCatalog = true) {
+export function usePageShows(view: 'tag' | 'show', parameter?: string, allowCachedCatalog = true) {
   const client = useQueryClient();
   const catalog = useCatalog(false);
   const freshCatalog = allowCachedCatalog && catalog.data && !catalog.isStale ? catalog.data : undefined;
   const scoped = useQuery<Show[]>(['pageShows', view, parameter], () => fetchShows(view, parameter), {
-    enabled: !freshCatalog && (view === 'home' || parameter !== undefined),
+    enabled: !freshCatalog && parameter !== undefined,
     staleTime: showsStaleTime(),
     retry: 1,
   });
