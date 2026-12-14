@@ -27,6 +27,8 @@ export function EpisodePlayback({ children }: { children: ReactNode }) {
     setPlaybackFailed(false);
     if (episode?.id !== nextEpisode.id || audio.getAttribute('src') !== nextEpisode.audioUrl) {
       audio.src = nextEpisode.audioUrl;
+    } else if (playbackFailed || audio.error) {
+      audio.load();
     }
     audio.play().catch(error => {
       if (error.name !== 'AbortError' && audio.getAttribute('src') === nextEpisode.audioUrl) {
@@ -68,7 +70,12 @@ export function EpisodePlayback({ children }: { children: ReactNode }) {
           <button type="button" onClick={closePlayer} aria-label="Close episode player">
             <IoCloseSharp aria-hidden="true" />
           </button>
-          {playbackFailed && <p className={styles.error} role="status">This recording couldn’t play here.</p>}
+          {episode && playbackFailed &&
+            <div className={styles.error}>
+              <p role="status">This recording couldn’t play here.</p>
+              <button type="button" onClick={() => playEpisode(episode)}>Retry</button>
+            </div>
+          }
         </div>
       </footer>
     </EpisodePlaybackContext.Provider>

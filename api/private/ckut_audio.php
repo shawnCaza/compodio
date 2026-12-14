@@ -21,15 +21,15 @@ function ckut_enclosure_url(int $episode_id): string
     return rtrim($origin, '/') . "/media/ckut/{$episode_id}.mp3";
 }
 
-function ckut_probe_audio(string $url): bool
+function ckut_probe_audio(string $url, int $timeout_ms): bool
 {
     $headers = [];
     $bytes = 0;
     $request = curl_init($url);
     curl_setopt_array($request, [
         CURLOPT_RANGE => '0-1',
-        CURLOPT_CONNECTTIMEOUT_MS => 1500,
-        CURLOPT_TIMEOUT_MS => 2500,
+        CURLOPT_CONNECTTIMEOUT_MS => min(1500, $timeout_ms),
+        CURLOPT_TIMEOUT_MS => $timeout_ms,
         CURLOPT_FOLLOWLOCATION => false,
         CURLOPT_HEADERFUNCTION => static function ($request, string $line) use (&$headers): int {
             $field = explode(':', $line, 2);
@@ -55,29 +55,40 @@ function ckut_probe_audio(string $url): bool
 
 function ckut_ready_audio_url(string $filename): ?string
 {
+    $deadline = hrtime(true) + 10_000_000_000;
+    $remaining_ms = static fn (): int => (int) floor(($deadline - hrtime(true)) / 1_000_000);
     $direct_url = CKUT_ARCHIVE_ORIGIN . "/archives/128/{$filename}";
-    if (ckut_probe_audio($direct_url)) {
+    if (ckut_probe_audio($direct_url, 2500)) {
         return $direct_url;
     }
 
     // The first request can generate the file and return 200 without audio headers.
+    $generation_timeout_ms = min(4000, $remaining_ms());
+    if ($generation_timeout_ms <= 0) {
+        return null;
+    }
     $request = curl_init(CKUT_ARCHIVE_ORIGIN . "/128/{$filename}");
     curl_setopt_array($request, [
         CURLOPT_NOBODY => true,
         CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_CONNECTTIMEOUT_MS => 1500,
-        CURLOPT_TIMEOUT_MS => 4000,
+        CURLOPT_CONNECTTIMEOUT_MS => min(1500, $generation_timeout_ms),
+        CURLOPT_TIMEOUT_MS => $generation_timeout_ms,
         CURLOPT_FOLLOWLOCATION => false,
     ]);
     curl_exec($request);
     curl_close($request);
 
-    foreach ([0, 250000] as $delay) {
-        if ($delay) {
-            usleep($delay);
-        }
-        if (ckut_probe_audio($direct_url)) {
+    while (($timeout_ms = min(2500, $remaining_ms())) > 0) {
+        $probe_started = hrtime(true);
+        if (ckut_probe_audio($direct_url, $timeout_ms)) {
             return $direct_url;
+        }
+        $wait_ms = max(0, 1000 - (int) ((hrtime(true) - $probe_started) / 1_000_000));
+        if ($remaining_ms() <= $wait_ms) {
+            break;
+        }
+        if ($wait_ms > 0) {
+            usleep($wait_ms * 1000);
         }
     }
     return null;

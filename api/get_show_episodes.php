@@ -39,7 +39,7 @@ $episodes = array_map(static function (array $row): array {
     return [
         'id' => (string) $row['id'],
         'date' => $row['ep_date'],
-        'audioUrl' => episode_audio_url($row['source'], $row['slug'], $row['id'], $row['mp3']),
+        'audioUrl' => episode_audio_url($row['source'], $row['slug'], $row['id'], $row['mp3'], true),
     ];
 }, $rows);
 

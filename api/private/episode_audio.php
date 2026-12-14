@@ -2,13 +2,13 @@
 
 require_once __DIR__ . '/ckut_audio.php';
 
-function episode_audio_url(string $source, ?string $slug, int $episode_id, ?string $url): ?string
+function episode_audio_url(string $source, ?string $slug, int $episode_id, ?string $url, bool $for_website = false): ?string
 {
     if ($url === null || $url === '') {
         return null;
     }
 
-    if ($source === 'ckut' && ckut_redirect_enabled($slug ?? '') && ckut_archive_filename($url) !== null) {
+    if ($source === 'ckut' && ($for_website || ckut_redirect_enabled($slug ?? '')) && ckut_archive_filename($url) !== null) {
         return ckut_enclosure_url($episode_id);
     }
 

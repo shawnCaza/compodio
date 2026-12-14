@@ -44,8 +44,21 @@
 }
 
 .error {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.375rem 0.75rem;
   flex-basis: 100%;
-  margin: 0;
+
+  p {
+    margin: 0;
+  }
+
+  button {
+    width: auto;
+    height: auto;
+    background-color: var(--header-background-contrast-colour);
+  }
 }
 
 @media (max-width: 36rem) {
