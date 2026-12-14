@@ -1,6 +1,7 @@
 <?php
 require_once('private/initialize.php');
 require_once(PRIVATE_PATH . '/api_queries.php');
+require_once(PRIVATE_PATH . '/description_text.php');
 // header('Access-Control-Allow-Origin: http://localhost:3000', false); //TODO only for dev env
 header('Access-Control-Allow-Origin: *', false); //TODO only for dev env
 $now = time();
@@ -16,4 +17,4 @@ foreach ($shows as $show) {
     }
 }
 header("Cache-Control: max-age={$cache_seconds}");
-echo json_encode($shows);
+echo json_encode(array_map('show_card_description_text', $shows));

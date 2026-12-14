@@ -6,6 +6,7 @@ from scrapy.http import HtmlResponse
 from radio_scrape.radio_scrape.spiders.kfai import (
     ARCHIVE,
     CHICAGO,
+    KfaiShowsSpider,
     PLAYER,
     archive_recordings,
     player_audio_url,
@@ -13,6 +14,23 @@ from radio_scrape.radio_scrape.spiders.kfai import (
 
 
 class KfaiTests(unittest.TestCase):
+    def test_description_omits_placeholder_sentences_and_split_contact_lines(self):
+        spider = KfaiShowsSpider()
+        spider.excluded = set()
+        spider.shows = {}
+        response = HtmlResponse("https://kfai.org/program/example/", encoding="utf-8", body="""
+            <h1>Example</h1>
+            <div class="col-program-desc">
+                <p>Music from around the world. Email us at <a>[email protected]</a>. Tune in weekly.</p>
+                <p>Contact the host at:</p>
+                <p>[EMAIL PROTECTED]</p>
+                <p>Featuring live performances.<br>Friday nights.</p>
+            </div>
+        """)
+        show, = spider.parse_show(response, "example")
+        self.assertEqual(show["desc"], "Music from around the world. Tune in weekly.\n\n"
+                                      "Featuring live performances.\nFriday nights.")
+
     def test_archive_uses_local_airtime_and_excludes_old_airings_and_rebroadcasts(self):
         def row(title, airtime, player):
             return f"""

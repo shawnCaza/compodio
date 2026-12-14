@@ -30,13 +30,14 @@ class WzbcTests(unittest.TestCase):
         spider.shows = {}
         spider.excluded = set()
         body = b'''<div class="head playlist"><h3 class="show-title"><a href="/WZBC/show/123/Test">Test</a></h3>
-        <div class="description"><p>Programme description</p></div><div class="image"><img src="/images/Show/123.jpg"></div></div>
+        <div class="description"><p>Programme description</p><p>More about the show</p></div>
+        <div class="image"><img src="/images/Show/123.jpg"></div></div>
         <img src="https://example.com/album.jpg">'''
         response = HtmlResponse("https://spinitron.com/WZBC/pl/1/Test", body=body, encoding="utf-8")
         item = next(spider.parse_show(response, "test", {"title": "Test special episode", "text": "DJ"}))
         self.assertEqual(item["showName"], "Test")
         self.assertEqual(item["img"], "https://spinitron.com/images/Show/123.jpg")
-        self.assertEqual(item["desc"], "Programme description")
+        self.assertEqual(item["desc"], "Programme description\n\nMore about the show")
 
     def test_episode_alias_reuses_the_canonical_show_and_deduplicates_audio(self):
         spider = WzbcEpisodesSpider()

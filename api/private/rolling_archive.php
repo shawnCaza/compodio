@@ -8,6 +8,11 @@ const ROLLING_ARCHIVE_SECONDS = [
     'kgnu' => 14 * 24 * 60 * 60,
     'cfrc' => 42 * 24 * 60 * 60,
     'kfai' => 14 * 24 * 60 * 60,
+    'blau' => 7 * 24 * 60 * 60,
+    'radioz' => 7 * 24 * 60 * 60,
+    'radiox' => 7 * 24 * 60 * 60,
+    'bermudafunk' => 7 * 24 * 60 * 60,
+    'threed' => 28 * 24 * 60 * 60,
     'wzbc' => 14 * 24 * 60 * 60,
     'kzsu' => 14 * 24 * 60 * 60,
 ];

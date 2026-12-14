@@ -2,6 +2,7 @@ import argparse
 import logging
 
 from dotenv import load_dotenv
+from radio_scrape.radio_scrape.show_categories import refresh
 from scrapy.crawler import CrawlerProcess
 from scrapy.utils.project import get_project_settings
 from twisted.internet.defer import inlineCallbacks
@@ -42,6 +43,13 @@ from radio_scrape.radio_scrape.spiders.kfai import (
     KfaiEpisodesSpider,
     KfaiShowsSpider,
 )
+from radio_scrape.radio_scrape.spiders.blau import BLAU_SETTINGS, BlauShowsSpider, BlauEpisodesSpider
+from radio_scrape.radio_scrape.spiders.radioz import RADIOZ_SETTINGS, RadiozShowsSpider, RadiozEpisodesSpider
+from radio_scrape.radio_scrape.spiders.radiox import RADIOX_SETTINGS, RadioxShowsSpider, RadioxEpisodesSpider
+from radio_scrape.radio_scrape.spiders.kool import KOOL_SETTINGS, KoolShowsSpider, KoolEpisodesSpider
+from radio_scrape.radio_scrape.spiders.bermudafunk import BERMUDAFUNK_SETTINGS, BermudafunkShowsSpider, BermudafunkEpisodesSpider
+from radio_scrape.radio_scrape.spiders.wfmu import WFMU_SETTINGS, WfmuShowsSpider, WfmuEpisodesSpider
+from radio_scrape.radio_scrape.spiders.threed import THREED_SETTINGS, ThreedShowsSpider, ThreedEpisodesSpider
 from radio_scrape.radio_scrape.spiders.wzbc import WZBC_SETTINGS, WzbcShowsSpider, WzbcEpisodesSpider
 from radio_scrape.radio_scrape.spiders.kzsu import (
     KZSU_SETTINGS,
@@ -142,6 +150,10 @@ def crawl_stations(process, cjlo_only, wwoz_only=False, wwoz_programs=None):
         yield process.crawl(SwuShowsSpider)
         yield deferLater(reactor, RINSE_SETTINGS["DOWNLOAD_DELAY"], lambda: None)
         yield process.crawl(SwuEpisodesSpider)
+        yield deferLater(reactor, RINSE_SETTINGS["DOWNLOAD_DELAY"], lambda: None)
+        yield process.crawl(KoolShowsSpider)
+        yield deferLater(reactor, KOOL_SETTINGS["DOWNLOAD_DELAY"], lambda: None)
+        yield process.crawl(KoolEpisodesSpider)
         yield process.crawl(WmbrShowsSpider)
         yield deferLater(reactor, WMBR_SETTINGS["DOWNLOAD_DELAY"], lambda: None)
         yield process.crawl(WmbrEpisodesSpider)
@@ -172,6 +184,24 @@ def crawl_stations(process, cjlo_only, wwoz_only=False, wwoz_programs=None):
         yield process.crawl(UchileShowsSpider)
         yield deferLater(reactor, UC_SETTINGS["DOWNLOAD_DELAY"], lambda: None)
         yield process.crawl(UchileEpisodesSpider)
+        yield process.crawl(BlauShowsSpider)
+        yield deferLater(reactor, BLAU_SETTINGS["DOWNLOAD_DELAY"], lambda: None)
+        yield process.crawl(BlauEpisodesSpider)
+        yield process.crawl(RadiozShowsSpider)
+        yield deferLater(reactor, RADIOZ_SETTINGS["DOWNLOAD_DELAY"], lambda: None)
+        yield process.crawl(RadiozEpisodesSpider)
+        yield process.crawl(RadioxShowsSpider)
+        yield deferLater(reactor, RADIOX_SETTINGS["DOWNLOAD_DELAY"], lambda: None)
+        yield process.crawl(RadioxEpisodesSpider)
+        yield process.crawl(BermudafunkShowsSpider)
+        yield deferLater(reactor, BERMUDAFUNK_SETTINGS["DOWNLOAD_DELAY"], lambda: None)
+        yield process.crawl(BermudafunkEpisodesSpider)
+        yield process.crawl(WfmuShowsSpider)
+        yield deferLater(reactor, WFMU_SETTINGS["DOWNLOAD_DELAY"], lambda: None)
+        yield process.crawl(WfmuEpisodesSpider)
+        yield process.crawl(ThreedShowsSpider)
+        yield deferLater(reactor, THREED_SETTINGS["DOWNLOAD_DELAY"], lambda: None)
+        yield process.crawl(ThreedEpisodesSpider)
         yield process.crawl(WzbcShowsSpider)
         yield deferLater(reactor, WZBC_SETTINGS["DOWNLOAD_DELAY"], lambda: None)
         yield process.crawl(WzbcEpisodesSpider)
@@ -215,7 +245,9 @@ def main():
             group_editions(cursor, apply=True, series_name=OVERNIGHT.name)
             connection.commit()
 
-        process = CrawlerProcess(get_project_settings())
+        settings = get_project_settings()
+        settings.set("DEFER_CATEGORY_REFRESH", True, priority="cmdline")
+        process = CrawlerProcess(settings)
         failures = []
         crawl = crawl_stations(
             process, args.cjlo_only, args.wwoz_only, args.wwoz_program
@@ -226,6 +258,8 @@ def main():
             # The handoff has no active crawler, so wait for the whole sequence to finish.
             crawl.addBoth(lambda _: reactor.callWhenRunning(reactor.stop))
             process.start(stop_after_crawl=False)
+        # Include newly eligible shows even if a later station failed.
+        refresh()
         if failures:
             failures[0].raiseException()
     finally:

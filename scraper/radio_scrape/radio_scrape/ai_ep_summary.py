@@ -47,7 +47,7 @@ def main():
         FROM episodes  
         LEFT JOIN shows ON `shows`.`id` = `episodes`.`show_id`               
         WHERE ai_desc is null
-          and source NOT IN ('ckut', 'cfru', 'wmbr', 'cfro', 'wcbn', 'ckdu', 'kgnu', 'refuge', 'cfrc', 'rinse-france', 'swu', '4zzz', 'kfai', 'uchile', 'wzbc', 'kzsu', 'lyl', 'rdl')
+          and source NOT IN ('ckut', 'cfru', 'wmbr', 'cfro', 'wcbn', 'ckdu', 'kgnu', 'refuge', 'cfrc', 'rinse-france', 'swu', 'kool', '4zzz', 'kfai', 'uchile', 'blau', 'radioz', 'radiox', 'bermudafunk', 'wfmu', 'threed', 'wzbc', 'kzsu', 'lyl', 'rdl')
         AND (lang is null OR lang = 'en')
         ORDER BY `episodes`.`id` DESC
         LIMIT 100

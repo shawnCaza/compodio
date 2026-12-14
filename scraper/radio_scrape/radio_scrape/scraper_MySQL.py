@@ -8,6 +8,8 @@ from pathlib import Path
 import mysql.connector as mysql
 from dotenv import dotenv_values
 
+from radio_scrape.radio_scrape.description_format import plain_description
+
 
 class MySQL:  # ------------------------------------------------------
     def _connection_config(self):
@@ -137,7 +139,7 @@ class MySQL:  # ------------------------------------------------------
                 show["showName"],
                 show["source"],
                 show["img"],
-                show["desc"],
+                plain_description(show["desc"]),
                 show["host"],
                 show["internal_link"],
                 show["ext_link"],
@@ -278,7 +280,8 @@ class MySQL:  # ------------------------------------------------------
         cursor.execute(
             """SELECT s.id, s.showName, s.source, s.`desc`
                FROM shows s
-               WHERE EXISTS (SELECT 1 FROM episodes e WHERE e.show_id = s.id)
+               WHERE s.canonical_show_id IS NULL
+                 AND EXISTS (SELECT 1 FROM episodes e WHERE e.show_id = s.id)
                ORDER BY s.id"""
         )
         return cursor.fetchall()

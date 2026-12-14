@@ -5,6 +5,7 @@ from zoneinfo import ZoneInfo
 
 import scrapy
 
+from radio_scrape.radio_scrape.description_format import format_description
 from radio_scrape.radio_scrape.items import EpisodeItem, ShowItem
 from radio_scrape.radio_scrape.pipeline_definitions import episode_pipelines, show_pipelines
 from radio_scrape.radio_scrape.scraper_MySQL import MySQL
@@ -125,7 +126,16 @@ class WmbrShowsSpider(WmbrArchiveSpider):
             return
         details = details[0]
         host = details.xpath('normalize-space(./p/b[starts-with(normalize-space(.),"Hosted by:")])').get()
-        description = " ".join(" ".join(details.xpath("./text()[normalize-space()]").getall()).split())
+        metadata = list(details.xpath("./*[not(self::p or self::br)]"))
+        for paragraph in details.xpath("./p"):
+            text = paragraph.xpath("normalize-space(.)").get(default="").casefold()
+            if text.startswith((
+                "hosted by:", "host:", "website:", "email:", "e-mail:",
+                "twitter:", "instagram:", "facebook:", "listen to past shows:",
+                "this is a rebroadcast",
+            )):
+                metadata.append(paragraph)
+        description = format_description([details], omit=metadata)
         website = details.xpath('./p[b[normalize-space(.)="Website:"]]/a/@href').get()
         if website:
             website = response.urljoin(website)
@@ -143,7 +153,7 @@ class WmbrShowsSpider(WmbrArchiveSpider):
             showName=self.shows.get(key, {}).get("showName", title)[:250],
             source=SOURCE,
             img=SHOW_ARTWORK.get(key),
-            desc=description[:4000],
+            desc=description,
             host=host[:150] or None,
             internal_link=url,
             ext_link=website,

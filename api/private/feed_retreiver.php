@@ -30,7 +30,7 @@ function get_human_date($date)
 
 if (isset($_GET['id'])) {
     require_once(PRIVATE_PATH . '/feed_queries.php');
-    require_once(PRIVATE_PATH . '/ckut_audio.php');
+    require_once(PRIVATE_PATH . '/episode_audio.php');
     $show_id = $_GET['id'];
 
     $show = get_show_by_id($show_id);
@@ -47,7 +47,8 @@ if (isset($_GET['id'])) {
     $episodes = get_eps_by_show_id($show_id, $show['source'], in_array($show['slug'], ['cfru-cfru-live', 'cfru-cfru-live-broadcasts'], true));
     $rolling_archive = uses_rolling_archive($show['source']);
     $encoded_show_link = htmlspecialchars($show['internal_link'], ENT_QUOTES | ENT_XML1, 'UTF-8');
-    $show_desc = htmlentities($show['desc'], ENT_XML1, 'UTF-8');
+    require_once(PRIVATE_PATH . '/description_text.php');
+    $show_desc = htmlentities(show_description_text($show['desc']) ?? '', ENT_XML1, 'UTF-8');
     $host = htmlentities($show['host'] ?? '', ENT_XML1, 'UTF-8');
     $show_name = htmlentities($show['showName'], ENT_XML1, 'UTF-8');
     $show_email = htmlspecialchars($show['email'] ?? '', ENT_QUOTES | ENT_XML1, 'UTF-8');
@@ -124,21 +125,14 @@ if (isset($_GET['id'])) {
 
         $ep_desc = "{$show_name} for {$ep_title}{$ep_summary}";
 
-        $mp3_url = $ep['mp3'];
-        if ($use_ckut_redirect && ckut_archive_filename($mp3_url) !== null) {
-            $mp3_url = ckut_enclosure_url($ep['id']);
-        } elseif (!in_array($show['source'], [
-            'cjlo', 'rinse', 'rinse-france', 'swu', 'wwoz', 'wmbr', 'cfro',
-            'wcbn', 'ckdu', 'kgnu', 'refuge', 'cfrc', '4zzz', 'kfai', 'uchile', 'wzbc', 'kzsu', 'lyl', 'rdl',
-        ], true)) {
-            $mp3_url = str_replace("%3A", ":", implode('/', array_map('rawurlencode', explode('/', $mp3_url))));
-        }
-        $encoded_mp3_link = htmlspecialchars($mp3_url, ENT_QUOTES | ENT_XML1, 'UTF-8');
+        $mp3_url = episode_audio_url($show['source'], $show['slug'], $ep['id'], $ep['mp3']);
+        $encoded_mp3_link = htmlspecialchars($mp3_url ?? '', ENT_QUOTES | ENT_XML1, 'UTF-8');
+        $enclosure_type = $show['source'] === 'radioz' ? 'audio/mp4' : 'audio/mpeg';
         $file_size = $use_ckut_redirect ? max(0, (int) $ep['file_size']) : $ep['file_size'];
         $duration = $show['duration'] === null ? '' : "<itunes:duration>{$show['duration']}</itunes:duration>";
         echo "<item>
                 <title>{$ep_title}</title>
-                <enclosure url='{$encoded_mp3_link}' length='{$file_size}' type='audio/mpeg'></enclosure>
+                <enclosure url='{$encoded_mp3_link}' length='{$file_size}' type='{$enclosure_type}'></enclosure>
                 <description><![CDATA[{$ep_desc}]]></description>
                 <guid isPermaLink='false'>{$guid_slug}-{$ep['id']}'</guid>
                 {$duration}

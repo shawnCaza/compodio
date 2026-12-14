@@ -1,0 +1,56 @@
+.player {
+  flex: none;
+  z-index: 1;
+  padding: 0.5rem max(1rem, env(safe-area-inset-right)) max(0.5rem, env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left));
+  border-top: 1px solid var(--background-high-contrast-colour);
+  background-color: var(--header-background-high-contrast-colour);
+  color: var(--header-foreground-colour);
+}
+
+.controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.375rem 0.75rem;
+
+  audio {
+    flex: 1 1 0;
+    min-width: 0;
+    height: 2.5rem;
+    border-radius: var(--border-radius);
+    overflow: hidden;
+  }
+
+  button {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 2.5rem;
+    height: 2.5rem;
+  }
+}
+
+.recording {
+  display: grid;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 40%;
+  margin: 0;
+  overflow-wrap: anywhere;
+
+  span {
+    font-size: 0.875rem;
+  }
+}
+
+.error {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+@media (max-width: 36rem) {
+  .recording {
+    flex-basis: 100%;
+    max-width: 100%;
+  }
+}

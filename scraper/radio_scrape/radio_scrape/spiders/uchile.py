@@ -8,6 +8,7 @@ import scrapy
 from w3lib.url import safe_url_string
 
 from radio_scrape.radio_scrape.archive_audio import mp3_range_request, mp3_range_size
+from radio_scrape.radio_scrape.description_format import format_description
 from radio_scrape.radio_scrape.items import EpisodeItem, ShowItem
 from radio_scrape.radio_scrape.pipeline_definitions import episode_pipelines, show_pipelines
 from radio_scrape.radio_scrape.scraper_MySQL import MySQL
@@ -93,8 +94,13 @@ class UchileShowsSpider(scrapy.Spider):
             link = card.css(".vae-card-title a[href]::attr(href)").get()
             url = show_url(response.urljoin(link)) if link else None
             if url:
-                desc = card.css(".vae-card-desc").xpath("normalize-space(.)").get(default="")
-                yield scrapy.Request(url, self.parse_show, cb_kwargs={"description": desc})
+                description = card.css(".vae-card-desc")
+                text = " ".join(description.xpath(".//text()").getall()).strip()
+                if len(text) <= 250 and re.fullmatch(r"https?://[^\s]+", text):
+                    rendered = text
+                else:
+                    rendered = format_description(description)
+                yield scrapy.Request(url, self.parse_show, cb_kwargs={"description": rendered})
 
     def parse_show(self, response, description):
         url = show_url(response.url)
@@ -119,7 +125,7 @@ class UchileShowsSpider(scrapy.Spider):
         ext_link = description if description.startswith(("http://", "https://")) and len(description) <= 250 else None
         yield ShowItem(
             showName=self.existing.get(url, title)[:250], source=SOURCE, img=image,
-            desc="" if ext_link else description[:4000], host=None, email=None,
+            desc="" if ext_link else description, host=None, email=None,
             internal_link=url, ext_link=ext_link, duration=0,
         )
 

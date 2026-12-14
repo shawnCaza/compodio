@@ -15,6 +15,7 @@ export interface Show {
   sizes: string | null;
   internal_link: string;
   mp3: string | null;
+  latestEpisodeAudioUrl?: string | null;
   newestEpDate: string;
   showName: string;
   slug: string | null;

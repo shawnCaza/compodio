@@ -66,10 +66,6 @@
     justify-content: space-between;
     padding: 0;
 
-    &.noDescription {
-      margin-top: 1.25em;
-    }
-
     .iconAndTextContainer {
       display: flex;
       align-items: center;
@@ -106,9 +102,78 @@
     }
   }
 
+  .episodes {
+    display: grid;
+    gap: 0.75rem;
+    margin-block: 1.25rem;
+
+    h2,
+    p {
+      margin: 0;
+    }
+
+    button {
+      justify-self: start;
+    }
+  }
+
+  .episodeList {
+    display: grid;
+    gap: 0.5rem;
+    list-style: none;
+    padding: 0;
+    margin: 0;
+  }
+
+  .episode {
+    display: grid;
+    gap: 0.375rem;
+    padding: 12px var(--card-padding);
+    border-radius: var(--border-radius);
+    background-color: var(--header-background-high-contrast-colour);
+
+  }
+
+  .latestEpisode {
+    margin-block: 1.25rem;
+
+    h2 {
+      margin: 0;
+    }
+  }
+
+  .episodePlayRow {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+
+    p {
+      margin: 0;
+    }
+
+    button {
+      padding: 0.5rem;
+
+      svg {
+        display: block;
+      }
+    }
+  }
+
   .desc {
     font-size: 1.25em;
     font-weight: 500;
+    p {
+      margin: 0;
+    }
+
+    p + p {
+      margin-block-start: 1em;
+    }
+  }
+
+  .desc + .iconDetailsList {
+    margin-top: 1.25rem;
   }
 
   .hostedWrapper {

@@ -9,6 +9,7 @@ import scrapy
 from scrapy import Selector
 
 from radio_scrape.radio_scrape.archive_audio import mp3_range_request, mp3_range_size
+from radio_scrape.radio_scrape.description_format import format_description
 from radio_scrape.radio_scrape.items import EpisodeItem, ShowItem
 from radio_scrape.radio_scrape.pipeline_definitions import episode_pipelines, show_pipelines
 from radio_scrape.radio_scrape.scraper_MySQL import MySQL
@@ -131,7 +132,7 @@ class FourzzzShowsSpider(scrapy.Spider):
         if not url:
             return
         description = Selector(text=program.get("description") or "")
-        text = " ".join(" ".join(description.xpath("//body//text()[normalize-space()]").getall()).split())
+        text = format_description(description.css("body"))
         email = description.css('a[href^="mailto:"]::attr(href)').get()
         image = program.get("profileImageUrl") or program.get("bannerImageUrl")
         if image:
@@ -145,7 +146,7 @@ class FourzzzShowsSpider(scrapy.Spider):
         }
         title = self.existing.get(url, {}).get("showName", program["name"])
         yield ShowItem(
-            showName=title[:250], source=SOURCE, img=image, desc=text[:4000],
+            showName=title[:250], source=SOURCE, img=image, desc=text,
             host=(program.get("broadcasters") or "").strip()[:150] or None, internal_link=url,
             ext_link=website if urlsplit(website).scheme in {"http", "https"} and len(website) <= 250 else None,
             email=email.removeprefix("mailto:").partition("?")[0][:150] if email else None,

@@ -58,10 +58,11 @@ function curated_show_condition($expired)
         AND e.mp3 IS NOT NULL AND NOT ({$expired})))";
 }
 
-function show_cards_sql($filter, $expired, $membership)
+function show_cards_sql($filter, $expired, $membership, $include_episode_id = false)
 {
+    $episode_id = $include_episode_id ? 'e.id AS latest_episode_id,' : '';
     return "SELECT s.`desc`, s.duration, s.email, s.ext_link, s.host, s.id, s.internal_link,
-        s.showName, s.slug, s.source, i.dom_colours, i.sizes,
+        s.showName, s.slug, s.source, i.dom_colours, i.sizes, {$episode_id}
         CASE WHEN {$expired} THEN NULL ELSE e.mp3 END AS mp3, e.ep_date AS newestEpDate,
         (SELECT JSON_ARRAYAGG(st.tag_id) FROM show_tags st WHERE st.show_id = s.id) AS tagIds,
         (SELECT JSON_ARRAYAGG(JSON_OBJECT('link', f.link, 'feedType', f.feedType)) FROM ext_feed_links f WHERE f.show_id = s.id) AS extFeeds,

@@ -8,6 +8,7 @@ import scrapy
 from w3lib.url import safe_url_string
 
 from radio_scrape.radio_scrape.archive_audio import mp3_range_request, mp3_range_size
+from radio_scrape.radio_scrape.description_format import format_description
 from radio_scrape.radio_scrape.items import EpisodeItem, ShowItem
 from radio_scrape.radio_scrape.pipeline_definitions import episode_pipelines, show_pipelines
 from radio_scrape.radio_scrape.scraper_MySQL import MySQL
@@ -151,12 +152,10 @@ class RdlShowsSpider(RdlArchiveSpider):
         url = station_show_url(response.url)
         if url not in self.titles:
             return
-        description = " ".join(
-            response.css(".pane-node-body").xpath(".//p//text()[normalize-space()]").getall()
-        )
+        description = format_description(response.css(".pane-node-body p"))
         title = self.shows.get(url, {}).get("showName", self.titles[url])
         yield ShowItem(
-            showName=title[:250], source=SOURCE, img=self.art.get(url), desc=" ".join(description.split())[:4000],
+            showName=title[:250], source=SOURCE, img=self.art.get(url), desc=description,
             host=None, email=None, internal_link=url, ext_link=None, duration=0,
         )
 

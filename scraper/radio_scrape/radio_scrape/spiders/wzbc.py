@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo
 import scrapy
 
 from radio_scrape.radio_scrape.archive_audio import mp3_range_request, mp3_range_size
+from radio_scrape.radio_scrape.description_format import format_description
 from radio_scrape.radio_scrape.items import EpisodeItem, ShowItem
 from radio_scrape.radio_scrape.pipeline_definitions import episode_pipelines, show_pipelines
 from radio_scrape.radio_scrape.scraper_MySQL import MySQL
@@ -125,7 +126,7 @@ class WzbcShowsSpider(WzbcArchiveSpider):
         yield ShowItem(
             showName=self.shows.get(key, {}).get("showName", title)[:250],
             source=SOURCE, img=image,
-            desc=head.css(".description").xpath("string(.)").get(default="").strip()[:4000],
+            desc=format_description(head.css(".description")),
             host=(row.get("text") or "")[:150] or None,
             internal_link=BASE + show_path, ext_link=None, email=None, duration=3600,
         )

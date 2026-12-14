@@ -1,10 +1,11 @@
+import { Fragment, useState } from 'react';
 import { useRouter } from 'next/router'
 import { dehydrate, QueryClient} from 'react-query';
 import { Server, Client } from "react-hydration-provider";
 
 import {GoGlobe} from 'react-icons/go';
 import {CiClock2} from 'react-icons/ci';
-import {IoPeopleSharp} from 'react-icons/io5';
+import {IoPeopleSharp, IoPlaySharp} from 'react-icons/io5';
 import {IoTimeSharp} from 'react-icons/io5';
 
 import ShowImgContainer from '../../components/compodioSpecific/show/showPage/ImgContainer/ShowImgContainer';
@@ -15,6 +16,9 @@ import ContentSection from '../../components/generic/layout/ContentSection/conte
 import CardCollection from '../../components/generic/layout/cardElements/cardCollection/CardCollection';
 import CardContent from '../../components/compodioSpecific/show/showCards/cardContent/CardContent';
 import FeedLinks from '../../components/compodioSpecific/show/podcastFeedLinks/feedLinks/FeedLinks'
+import EpDate from '../../components/compodioSpecific/show/epDate/EpDate';
+import { useEpisodePlayback } from '../../components/compodioSpecific/show/episodePlayback/EpisodePlayback';
+import { ShowEpisode, useShowEpisodes } from '../../hooks/queries/showEpisodes';
 import { usePageShows } from '../../hooks/queries/shows';
 import TagsContainer from '../../components/generic/layout/cardElements/TagsContainer/TagsContainer';
 
@@ -77,14 +81,75 @@ function LinkIcon({icon, label, txt, link=undefined, onActivate }:LinkIconProps)
   )
 }
 
+function EpisodePlayRow({ episode, showName }: { episode: ShowEpisode; showName: string }) {
+  const playEpisode = useEpisodePlayback();
+  const dateId = `episode-date-${episode.id}`;
+  const playLabelId = `play-episode-${episode.id}`;
+
+  return (
+    <div className={styles.episodePlayRow}>
+      <button type="button" aria-labelledby={`${playLabelId} ${dateId}`}
+        onClick={() => playEpisode({ ...episode, showName })}>
+        <span id={playLabelId} className="screen-reader-text">Play episode from</span>
+        <IoPlaySharp aria-hidden="true" />
+      </button>
+      <p id={dateId}><EpDate dtStr={episode.date} /></p>
+    </div>
+  );
+}
+
+function OlderEpisodes({ showId, showName, preview }: {
+  showId: string;
+  showName: string;
+  preview: ReturnType<typeof useShowEpisodes>;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const archive = useShowEpisodes(showId, true, expanded);
+  const latest = preview.data?.episodes[0];
+  const episodes = (archive.data?.episodes ?? preview.data?.episodes)
+    ?.filter(episode => latest && episode.date < latest.date);
+  const hasMore = preview.data?.hasMore && !archive.data;
+
+  if (episodes?.length === 0) return null;
+
+  return (
+    <section className={styles.episodes} aria-labelledby="show-episodes-heading">
+      <h2 id="show-episodes-heading">Older episodes</h2>
+      {preview.isLoading && <p role="status">Loading episodes…</p>}
+      {!episodes && preview.isError &&
+        <p role="status">Couldn’t load episodes. <button type="button" onClick={() => preview.refetch()}>Retry</button></p>
+      }
+      {episodes &&
+        <ol className={styles.episodeList}>
+          {episodes.map(episode => (
+            <li key={episode.id} className={styles.episode}>
+              <EpisodePlayRow episode={episode} showName={showName} />
+            </li>
+          ))}
+        </ol>
+      }
+      {hasMore &&
+        <button
+          type="button"
+          disabled={archive.isFetching}
+          onClick={() => expanded ? archive.refetch() : setExpanded(true)}
+        >
+          {archive.isFetching ? 'Loading episodes…' : 'Show more'}
+        </button>
+      }
+      {hasMore && archive.isError && <p role="status">Couldn’t load more episodes. Try again.</p>}
+    </section>
+  );
+}
+
 export default function ShowPage() {
   const router = useRouter()
   const querySlug = router.query.slug as string
   const { data: shows, isLoading, isError, retry } = usePageShows('show', querySlug);
   const show = shows?.find(show => show.slug === querySlug);
   const showLength = useShowLength(show?.duration);
-  // wrap show.desc in paragraph tags if not already present
-  const htmlDesc = show?.desc && show.desc.match(/^<p>/) ? show.desc : `<p>${show?.desc}</p>`;
+  const episodePreview = useShowEpisodes(show?.id ?? '', false, Boolean(show));
+  const latestEpisode = episodePreview.data?.episodes[0];
   
   const suggestions = useSuggestions(shows, show?.id ?? null);
   if (!show){
@@ -92,6 +157,9 @@ export default function ShowPage() {
     if (isError) return <p>Could not load show. <button onClick={retry}>Retry</button></p>;
     return <p>Show not found.</p>;
   }
+
+  const description = show.desc?.replace(/\r\n?/g, '\n').trim();
+  const paragraphs = description ? description.split(/\n(?:[^\S\n]*\n)+/) : [];
 
   return (
     <>
@@ -113,16 +181,29 @@ export default function ShowPage() {
               extFeeds={show.extFeeds}
             />
         </ContentSection>
-        
 
-        {show.desc &&
-
-          <div className={styles.desc} dangerouslySetInnerHTML={{__html:htmlDesc}}  />
+        {latestEpisode &&
+          <section className={`${styles.episode} ${styles.latestEpisode}`} aria-labelledby="latest-episode-heading">
+            <h2 id="latest-episode-heading">Latest episode</h2>
+            <EpisodePlayRow episode={latestEpisode} showName={show.showName} />
+          </section>
         }
-        <div className={`${styles.iconDetailsList}${!show.desc ? ` ${styles.noDescription}` : ''}`}>
-          {/* <LinkIcon icon={<IoCalendarClearSharp/>} label='Latest Episode' txt={<EpDate dtStr={show.newestEpDate}/>} /> */}
-          
-          
+
+        {paragraphs.length > 0 &&
+          <div className={styles.desc}>
+            {paragraphs.map((paragraph, paragraphIndex) => (
+              <p key={paragraphIndex}>
+                {paragraph.split('\n').map((line, lineIndex) => (
+                  <Fragment key={lineIndex}>
+                    {lineIndex > 0 && <br />}
+                    {line}
+                  </Fragment>
+                ))}
+              </p>
+            ))}
+          </div>
+        }
+        <div className={styles.iconDetailsList}>
           {show.host && <LinkIcon icon={<IoPeopleSharp/>} label='Host' txt={show.host} />}
           
           <LinkIcon icon={<GoGlobe/>} label='Website' txt={`${show.source.toUpperCase()}`} link={show.internal_link} onActivate={() => recordInteraction(show.id, 'station')} />
@@ -135,6 +216,7 @@ export default function ShowPage() {
         {show.tagIds &&
             <TagsContainer currentTagIds={JSON.parse(show.tagIds)} maxTags={null} rounded_corners={true} />
         }
+        <OlderEpisodes key={show.id} showId={show.id} showName={show.showName} preview={episodePreview} />
       </div>
 
 

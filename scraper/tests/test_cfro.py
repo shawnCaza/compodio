@@ -8,6 +8,7 @@ from radio_scrape.radio_scrape.spiders.cfro import (
     CfroShowsSpider,
     DIRECTORY,
     archive_recordings,
+    show_description,
 )
 
 
@@ -25,12 +26,12 @@ def recording(date, url=AUDIO_URL, title="Example broadcast"):
     """
 
 
-def show_page(episodes, genre="Music"):
+def show_page(episodes, genre="Music", description="<p>Local programming</p>"):
     return HtmlResponse(SHOW_URL, encoding="utf-8", body=f"""
         <h1 class="cfro-show-header__title">Example</h1>
         <div class="cfro-show-header__genres"><span class="cfro-genre-tag">{genre}</span></div>
         <div class="cfro-show-header__meta-item">Hosted by CFRO Host</div>
-        <div class="cfro-show-about__card"><p>Local programming</p></div>
+        <div class="cfro-show-about__card">{description}</div>
         <div class="cfro-show-connect__item"><div>Website</div><a href="https://example.com">Show site</a></div>
         <div class="cfro-show-header__image"><img src="data:image/svg+xml,placeholder"></div>
         {episodes}
@@ -38,6 +39,29 @@ def show_page(episodes, genre="Music"):
 
 
 class CfroTests(unittest.TestCase):
+    def test_show_description_preserves_paragraphs_and_line_breaks(self):
+        spider = CfroShowsSpider()
+        spider.excluded = set()
+        page = show_page(
+            recording("2026-11-26T23:00:00"),
+            description=(
+                'Intro text <p>First <em>paragraph</em>.</p><p>&nbsp;</p>'
+                '<div><p onclick="alert(1)">Second<br>line &amp; &lt;b&gt;.</p></div>'
+                '<script>discard me</script><h2>Website</h2>'
+            ),
+        )
+        show, = spider.parse(page)
+        self.assertEqual(
+            show["desc"],
+            "Intro text\n\nFirst paragraph.\n\n"
+            "Second\nline & .\n\nWebsite",
+        )
+
+    def test_long_description_respects_the_storage_limit(self):
+        paragraph = "a" * 3998
+        page = show_page("", description=f"<p>{paragraph}<br>&amp; more</p>")
+        self.assertEqual(show_description(page), f"{paragraph}\n&")
+
     def test_follows_more_catalogue_pages(self):
         spider = CfroShowsSpider()
         response = TextResponse(f"{DIRECTORY}1", encoding="utf-8",

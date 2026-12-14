@@ -1,10 +1,21 @@
-"""Identification and database setup for CFRU live performances."""
+"""Identification and database setup for grouped CFRU shows."""
 import re
 
 CANONICAL_NAME = "CFRU Live!"
 CANONICAL_SLUG = "cfru-cfru-live"
 BROADCAST_NAME = "CFRU Live Broadcasts"
 BROADCAST_SLUG = "cfru-cfru-live-broadcasts"
+
+
+DEBATE_NAME = "Guelph Municipal Election candidates debate"
+DEBATE_SLUG = "cfru-guelph-municipal-election-candidates-debate"
+DEBATE_LINK = "https://www.cfru.ca/?s=Guelph%20Municipal%20Election%20candidates%20debate&posttype_search=mcm_recording"
+
+
+def is_debate_variant(name):
+    title = ' '.join((name or '').split()).casefold()
+    prefix = DEBATE_NAME.casefold()
+    return title != prefix and bool(re.match(re.escape(prefix) + r'\b', title))
 
 
 def is_live_performance(name):

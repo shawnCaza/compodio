@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo
 import scrapy
 from slugify import slugify
 
+from radio_scrape.radio_scrape.description_format import format_description
 from radio_scrape.radio_scrape.items import EpisodeItem, ShowItem
 from radio_scrape.radio_scrape.pipeline_definitions import episode_pipelines, show_pipelines
 from radio_scrape.radio_scrape.scraper_MySQL import MySQL
@@ -97,8 +98,7 @@ class CjloShowsSpider(scrapy.Spider):
             'normalize-space(.//strong[normalize-space(.)="AIRS ON:"]/following-sibling::text()[1])'
         ).get(default="")
         description = page.css(".field-name-field-show-description .field-item")
-        paragraphs = description.xpath("./p | ./div") or description
-        desc = " ".join(" ".join(paragraphs.xpath("string(.)").getall()).split())
+        desc = format_description(description.xpath("./p | ./div") or description)
         image = page.css(".show-image img::attr(src)").get()
         external = page.css("a.show-external-link::attr(href)").get()
         email = page.css('a[href^="mailto:"]::attr(href)').get()

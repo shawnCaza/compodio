@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/description_text.php';
 require_once __DIR__ . '/show_cards.php';
 require_once __DIR__ . '/suggestion_ranking.php';
 
@@ -74,5 +75,6 @@ function suggested_cards($db, $hash, $current)
     if (!$selected) return [];
     $filter = 's.id IN (' . implode(',', array_map('intval', $selected)) . ')';
     $cards = array_column($db->query(show_cards_sql($filter, $expired, $membership))->fetch_all(MYSQLI_ASSOC), null, 'id');
-    return array_values(array_filter(array_map(static fn($id) => $cards[$id] ?? null, $selected)));
+    $ordered = array_values(array_filter(array_map(static fn($id) => $cards[$id] ?? null, $selected)));
+    return array_map('show_card_description_text', $ordered);
 }

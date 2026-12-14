@@ -8,6 +8,7 @@ import scrapy
 from w3lib.url import safe_url_string
 
 from radio_scrape.radio_scrape.archive_audio import mp3_range_request, mp3_range_size
+from radio_scrape.radio_scrape.description_format import format_description, omit_protected_email_sentences
 from radio_scrape.radio_scrape.items import EpisodeItem, ShowItem
 from radio_scrape.radio_scrape.pipeline_definitions import episode_pipelines, show_pipelines
 from radio_scrape.radio_scrape.scraper_MySQL import MySQL
@@ -144,8 +145,7 @@ class KfaiShowsSpider(KfaiArchiveSpider):
         if not title or not url or show_key(title) in self.excluded:
             return
         details = response.css(".col-program-details")
-        description = response.css(".col-program-desc")
-        text = " ".join(" ".join(description.xpath(".//text()[normalize-space()]").getall()).split())
+        description = omit_protected_email_sentences(format_description(response.css(".col-program-desc")))
         image = response.css(".col-program-image img::attr(src)").get()
         if image:
             image = response.urljoin(image)
@@ -161,7 +161,7 @@ class KfaiShowsSpider(KfaiArchiveSpider):
         } - {0}
         yield ShowItem(
             showName=self.shows.get(key, {}).get("showName", title)[:250], source=SOURCE,
-            img=image, desc=text[:4000], host=", ".join(hosts)[:150] or None,
+            img=image, desc=description, host=", ".join(hosts)[:150] or None,
             internal_link=url, ext_link=None, email=None,
             duration=next(iter(durations)) if len(durations) == 1 else 0,
         )

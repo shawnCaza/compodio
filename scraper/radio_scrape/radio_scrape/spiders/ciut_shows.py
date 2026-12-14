@@ -1,8 +1,10 @@
-from re import findall
+from html import escape
+import re
 from typing import Generator
 
 import scrapy
 
+from radio_scrape.radio_scrape.description_format import format_description
 from radio_scrape.radio_scrape.items import ShowItem
 from radio_scrape.radio_scrape.pipeline_definitions import show_pipelines
 
@@ -97,58 +99,44 @@ def img_url(response) -> str | None:
         return None
 
 
+DESCRIPTION_METADATA = re.compile(
+    r"^(?:hosts?\s*:|contact\s*:|web(?:site)?\s*:|e-?mail\s*:|"
+    r"(?:twitter|instagram|facebook)\s*:|technical production by\b)|"
+    r"^(?:(?:airing |repeats? )?(?:mon|tues|wednes|thurs|fri|satur|sun)days?\s+)?"
+    r"\d{1,2}(?::\d{2})?\s*(?:am|pm)?\s*[-–—]\s*\d{1,2}(?::\d{2})?\s*(?:am|pm)\b",
+    re.IGNORECASE,
+)
+
+
 def desc(response) -> str:
-    # Meta tag is easy to get but not always accurate
-    description = response.xpath("//meta[@name='description']/@content").get()
-    description_verified = False
+    heading = response.css(".column_attr h1") or response.css("h1")
+    paragraphs = []
+    if heading:
+        title = heading[0].xpath("normalize-space(.)").get(default="").casefold().rstrip("!.")
+        for block in heading[0].xpath("following-sibling::*"):
+            text = block.xpath("normalize-space(.)").get(default="").strip()
+            if paragraphs and re.fullmatch(
+                r"hosts?\s*:|listen to (?:the latest episode|past shows)[\s:.!]*",
+                text, re.IGNORECASE,
+            ):
+                break
+            if (block.root.tag in {"p", "div"} and text
+                    and text.casefold().rstrip("!.") != title
+                    and not DESCRIPTION_METADATA.search(text)):
+                paragraphs.append(block)
+    if description := format_description(paragraphs):
+        return description
 
-    if description and description != "":
-        # Need to check this text is actually on the page
+    # Some older templates put the biography outside the title's container.
+    fallback = response.xpath("(//p[string-length(normalize-space(.)) > 100])[1]")
+    if description := format_description(fallback):
+        return description
 
-        # problem in scrapy seems to use xpath v1 with no ability to escape quotes. so we can't do:
-        # escaped_description = description.replace("'","''")
-        escaped_description = xpath_string_escape(description)
-
-        description_verified = response.xpath(f"//p[text()={escaped_description}]")
-        if description_verified:
-            return response.xpath("//meta[@name='description']/@content").get()
-
-    # if we're here description wasn't verified. Lets try to get it from the page
-    if response.xpath("//h1/../p[string-length(text())>100][1]/text()").get():
-        # Usually the first p tag after the header with lots of text. Want to skip any p tags that are just a few characters
-        description = response.xpath(
-            "string(//h1/../p[string-length(text())>100][1])"
-        ).extract()[0]
-
-    elif response.xpath("//h1/../div[string-length(text())>100][1]/text()").get():
-        # if no p tag, then the first div with lots of text using text() approach
-        description = response.xpath(
-            "string(//h1/../div[string-length(text())>100][1])"
-        ).extract()[0]
-
-    elif len(response.xpath("string(//h1/../p[1])").extract()[0]) > 100:
-        # If above failed, a sub tag may make the text seem short. So we can use string() to get all text in the p tag.
-        # This just checks the first p tag, so it can be tripped up by empty p tags.
-        description = response.xpath("string(//h1/../p[1])").extract()[0]
-
-    elif len(response.xpath("string(//h1/../div[1])").extract()[0]) > 100:
-        # if no p tag, then the first div with lots of text using string approach
-        description = response.xpath("string(//h1/../div[1])").extract()[0]
-
-    elif response.xpath("//p[string-length(text())>100][1]/text()").get():
-        # Getting desprate. Maybe there's no header tag. Let's just grab the first p tag on the page with lots of text.
-        description = response.xpath(
-            "//p[string-length(text())>100][1]/text()"
-        ).extract()[0]
-
-    # If none of the above worked, then we will be returning unverified description from the meta tag
-    # would be nice if the header descrition was reliable but sometimes it's copied from another show wihout being updated
-    # TODO: could make sure header desc does not match any other show's description.
-
-    if not description or description == "Just another WordPress site":
-        description = ""
-
-    return description
+    meta = response.css('meta[name="description"]::attr(content)').get(default="").strip()
+    if not meta or meta == "Just another WordPress site":
+        return ""
+    # Feed the fallback through the same escaping and length limit as visible text.
+    return format_description([scrapy.Selector(text=f"<p>{escape(meta, quote=False)}</p>").css("p")[0]])
 
 
 def schedule(response) -> str:
@@ -161,7 +149,7 @@ def calculate_duration(sched) -> int:
 
     # create tuple of just the start and end hours for show (assumes all shows in schedule start on the hour.)
     hours = tuple(
-        int(time) for time in findall(r"(\d{1,2})(?::00)?(?:\s)?(?:am|pm)", sched)
+        int(time) for time in re.findall(r"(\d{1,2})(?::00)?(?:\s)?(?:am|pm)", sched)
     )
     if len(hours) != 2:
         # If we can't find two times in the schedule, then we can't calculate the duration.
@@ -176,15 +164,6 @@ def calculate_duration(sched) -> int:
     duration_seconds = duration_hours * 60 * 60
 
     return duration_seconds
-
-
-def xpath_string_escape(input_str) -> str:
-    """creates a concatenation of alternately-quoted strings that is always a valid XPath expression"""
-    if "'" in input_str:
-        parts = input_str.split("'")
-        return "concat('" + "', \"'\" , '".join(parts) + "', '')"
-    else:
-        return f"'{input_str}'"
 
 
 def show_name(response) -> str:

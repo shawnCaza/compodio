@@ -1,8 +1,8 @@
 import scrapy
+from radio_scrape.radio_scrape.description_format import format_description
 from radio_scrape.radio_scrape.items import ShowItem
 from radio_scrape.radio_scrape.pipeline_definitions import show_pipelines
 from lxml import etree
-import lxml.html
 
 
 class CfruShowsSpider(scrapy.Spider):
@@ -47,27 +47,11 @@ class CfruShowsSpider(scrapy.Spider):
                         ".//div[@class='description']"
                         "/*[self::p or (self::div and @dir='auto' and not(.//p))]"
                     )
-                    desc = ""
-                    for p in desc_paragraphs:
-                        if p.xpath("./text()") and len(
-                            p.xpath("./text()").get().strip()
-                        ):
-
-                            # br tags could be in the middle of a paragraph, which is hard to extract with xpath, to lets use lxml to parse the html and get the text
-                            full_p_txt = lxml.html.fromstring(
-                                p.extract().encode("utf-8"),
-                                parser=lxml.html.HTMLParser(encoding="utf-8"),
-                            ).text_content()
-                            # conver line breads in description in to html line breaks
-
-                            # Add p to description as long it doesn't contain a link
-                            if "http" not in full_p_txt:
-                                desc += f"<p>{full_p_txt}</p>"
-                            else:
-                                # AT Present one show includes external podcast links in the description. We can extract them and add them to the external links field, but I'm not making that change now for one show.
-                                pass
-
-                    current_show["desc"] = desc.strip() if desc is not None else ""
+                    current_show["desc"] = format_description(
+                        p for p in desc_paragraphs
+                        if p.xpath("./text()").get(default="").strip()
+                        and "http" not in p.xpath("string(.)").get()
+                    )
                     current_show["host"] = (
                         show.xpath(".//div[@class='hosts']/text()")
                         .get()

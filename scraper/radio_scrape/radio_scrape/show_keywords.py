@@ -1,4 +1,4 @@
-"""Generate browse tags from the descriptions of shows that have episodes."""
+"""DISCONTINUED. Legacy preview only. Use show_categories for all refreshes."""
 
 import argparse
 from collections import Counter, defaultdict
@@ -8,12 +8,19 @@ import json
 import re
 import unicodedata
 
+if __name__ == "__main__":
+    import sys
+    if "--preview" not in sys.argv[1:]:
+        sys.exit("Discontinued. Use show_categories refresh or --preview for legacy results.")
+
 from sklearn.feature_extraction.text import ENGLISH_STOP_WORDS
 from spacy.lang.fr.stop_words import STOP_WORDS as FRENCH_STOP_WORDS
 
 if __package__:
+    from .description_cleanup import BOILERPLATE, MARKUP
     from .scraper_MySQL import MySQL
 else:
+    from description_cleanup import BOILERPLATE, MARKUP
     from scraper_MySQL import MySQL
 
 
@@ -101,20 +108,6 @@ times today todays topics tracks tuesday tune tunes twitter various ve want wave
 weekend weekly weeks welcome weve whats wide working www year years youll youre youve
 """.split()
 
-BOILERPLATE = re.compile(
-    r"(?ix)"
-    r"\b(?:https?://|www\.)[^\s<>]+"
-    r"|\b[\w.+-]+@[\w.-]+\.[a-z]{2,}\b"
-    r"|\[\s*email\s+protected\s*\]"
-    r"|\(\s*(?:re)?airs?\b[^()\n]*\)"
-    r"|\b(?:re)?airs?\s+(?:the\s+(?:first|second)\s+of\s+)?every\s+"
-    r"(?:other\s+|two\s+)?(?:weeks?|mondays?|tuesdays?|wednesdays?|thursdays?|"
-    r"fridays?|saturdays?|sundays?)\b"
-    r"|\b\d{1,2}(?::\d{2})?\s*[ap]m\b"
-    r"|\b\d{2,4}(?:\.\d+)?\s*(?:am|fm)\b"
-    r"|\b(?:cfrus?|cfros?|ciuts?|cjlos?|ckuts?|wmbrs?|wwozs?|tbd)\b"
-)
-MARKUP = re.compile(r"<(?:/?(?:p|div|li)\b|br\b)[^>]*>|<[^>]+>", re.IGNORECASE)
 ALIAS_PATTERN = re.compile(r"\b(?:" + "|".join(map(re.escape, ALIASES)) + r")\b")
 TOKEN = re.compile(r"[^\W_]{2,}")
 SEGMENT = re.compile(r"[.!?;:\n,()/\[\]–—]+")
@@ -231,15 +224,14 @@ def main():
     parser.add_argument("--preview", action="store_true", help="Print tags and phrase suggestions without writing to MySQL.")
     args = parser.parse_args()
 
+    if not args.preview:
+        parser.error("Discontinued. Use show_categories refresh or --preview for legacy results.")
+
     db = MySQL()
     conn, cursor = db.connect()
     with closing(conn), closing(cursor):
         db.use_compodio_DB(cursor)
-        if not args.preview:
-            cursor.execute("SELECT GET_LOCK('compodio.show_tags.refresh', 30) AS acquired")
-            if cursor.fetchone()["acquired"] != 1:
-                raise RuntimeError("Could not acquire the show tag refresh lock")
-        conn.start_transaction(readonly=args.preview)
+        conn.start_transaction(readonly=True)
         shows = db.get_show_descriptions(cursor)
         tags, assignments, suggestions = collect_tags(shows, include_suggestions=args.preview)
         summary = {
@@ -249,22 +241,17 @@ def main():
             "assignments": len(assignments),
         }
 
-        if args.preview:
-            names = {show["id"]: f"{show['showName']} [{show['source']}]" for show in shows}
-            summary["tag_frequencies"] = tags
-            summary["tag_show_counts"] = dict(Counter(tag for _, tag in assignments))
-            summary["phrase_suggestions"] = [
-                {
-                    "phrase": phrase,
-                    "show_count": len(ids),
-                    "shows": [names[show_id] for show_id in sorted(ids)],
-                }
-                for phrase, ids in sorted(suggestions.items(), key=lambda item: (-len(item[1]), item[0]))
-            ]
-        else:
-            db.replace_show_tags(cursor, tags, assignments)
-            conn.commit()
-
+        names = {show["id"]: f"{show['showName']} [{show['source']}]" for show in shows}
+        summary["tag_frequencies"] = tags
+        summary["tag_show_counts"] = dict(Counter(tag for _, tag in assignments))
+        summary["phrase_suggestions"] = [
+            {
+                "phrase": phrase,
+                "show_count": len(ids),
+                "shows": [names[show_id] for show_id in sorted(ids)],
+            }
+            for phrase, ids in sorted(suggestions.items(), key=lambda item: (-len(item[1]), item[0]))
+        ]
         print(json.dumps(summary, ensure_ascii=False, indent=2))
 
 

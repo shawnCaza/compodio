@@ -8,6 +8,7 @@ from zoneinfo import ZoneInfo
 import scrapy
 
 from radio_scrape.radio_scrape.archive_audio import mp3_range_request, mp3_range_size
+from radio_scrape.radio_scrape.description_format import format_description
 from radio_scrape.radio_scrape.items import EpisodeItem, ShowItem
 from radio_scrape.radio_scrape.pipeline_definitions import episode_pipelines, show_pipelines
 from radio_scrape.radio_scrape.scraper_MySQL import MySQL
@@ -179,16 +180,16 @@ class CfrcShowsSpider(scrapy.Spider):
                 or not image_parts.path.startswith(urlsplit(url).path + "/images/")
             ):
                 image = None
-        description = " ".join(
-            text.strip()
-            for text in response.css(".show-description").xpath('.//*[self::p or self::li]//text()[normalize-space()]').getall()
+        paragraphs = response.css(".show-description").xpath(
+            ".//*[self::p or self::li][not(ancestor::p or ancestor::li)]"
         )
+        description = format_description(paragraphs)
         website = response.xpath(
             '//a[normalize-space(.)="Website" and starts-with(@href,"http")]/@href'
         ).get()
         yield ShowItem(
             showName=self.existing.get(url, {}).get("showName", title)[:250],
-            source=SOURCE, img=image, desc=description[:4000], host=None, internal_link=url,
+            source=SOURCE, img=image, desc=description, host=None, internal_link=url,
             ext_link=website if website and len(website) <= 250 else None, email=None, duration=3600,
         )
 

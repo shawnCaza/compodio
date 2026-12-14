@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo
 import scrapy
 
 from radio_scrape.radio_scrape.archive_audio import mp3_range_request, mp3_range_size
+from radio_scrape.radio_scrape.description_format import format_description
 from radio_scrape.radio_scrape.items import EpisodeItem, ShowItem
 from radio_scrape.radio_scrape.pipeline_definitions import episode_pipelines, show_pipelines
 from radio_scrape.radio_scrape.scraper_MySQL import MySQL
@@ -152,9 +153,7 @@ class KgnuShowsSpider(KgnuScheduleSpider):
         if not url or not archive_fields(response):
             return
         details = response.css(".showDetails")
-        description = " ".join(
-            text.strip() for text in details.css(".showsRightColumn p").xpath(".//text()[normalize-space()]").getall()
-        )
+        description = format_description(details.css(".showsRightColumn p"))
         image = details.css(".imgCon img::attr(src)").get()
         if image:
             parts = urlsplit(image)
@@ -163,7 +162,7 @@ class KgnuShowsSpider(KgnuScheduleSpider):
         durations = metadata["durations"]
         yield ShowItem(
             showName=self.existing.get(url, {}).get("showName", metadata["title"])[:250],
-            source=SOURCE, img=image, desc=description[:4000], host=None, internal_link=url,
+            source=SOURCE, img=image, desc=description, host=None, internal_link=url,
             ext_link=None, email=None, duration=next(iter(durations)) if len(durations) == 1 else 0,
         )
 

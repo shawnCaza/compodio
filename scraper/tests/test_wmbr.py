@@ -75,13 +75,16 @@ class WmbrTests(unittest.TestCase):
                 <h1>Coffeetime</h1><h3>Fridays 2-4pm</h3>
                 <p><b>Hosted by: Angelynn Grant</b></p>
                 Hard bop and bebop.
+                <p>Jazz from Boston<br>and beyond.</p>
                 <p><b>Website:</b><a href="https://coffeetime.blogspot.com/">Blog</a></p>
                 <p><b>Email:</b><img src="/addr/coffee.gif"></p>
+                <p><b>Twitter:</b> @example</p>
+                <div><b>Listen to past shows:</b><table><tr><td>Playlist</td></tr></table></div>
             </div></td></tr></table>
             """, encoding="utf-8")
         item, = spider.parse_show(response, "Coffeetime")
         self.assertIsNone(item["img"])
-        self.assertEqual(item["desc"], "Hard bop and bebop.")
+        self.assertEqual(item["desc"], "Hard bop and bebop.\n\nJazz from Boston\nand beyond.")
         self.assertEqual(item["host"], "Angelynn Grant")
         self.assertEqual(item["duration"], 7200)
         self.assertEqual(schedule_duration("Tuesdays 11-1pm"), 7200)

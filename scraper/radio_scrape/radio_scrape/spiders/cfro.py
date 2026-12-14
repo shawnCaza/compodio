@@ -6,6 +6,7 @@ from zoneinfo import ZoneInfo
 
 import scrapy
 
+from radio_scrape.radio_scrape.description_format import format_description
 from radio_scrape.radio_scrape.items import EpisodeItem, ShowItem
 from radio_scrape.radio_scrape.pipeline_definitions import episode_pipelines, show_pipelines
 from radio_scrape.radio_scrape.scraper_MySQL import MySQL
@@ -63,6 +64,10 @@ def is_syndicated(response):
         tag.strip().casefold() == "syndicated"
         for tag in response.css(".cfro-show-header__genres .cfro-genre-tag::text").getall()
     )
+
+
+def show_description(response):
+    return format_description(response.css(".cfro-show-about__card"))
 
 
 def archive_recordings(response):
@@ -129,8 +134,6 @@ class CfroShowsSpider(scrapy.Spider):
             'normalize-space(//*[contains(@class,"cfro-show-header__meta-item")'
             ' and starts-with(normalize-space(.),"Hosted by ")])'
         ).get(default="").removeprefix("Hosted by ")
-        about = response.css(".cfro-show-about__card")
-        description = " ".join(" ".join(about.xpath(".//text()").getall()).split())
         image = response.css(".cfro-show-header__image img")
         image_url = (image.attrib.get("data-src") or image.attrib.get("src")) if image else None
         website = response.css(".cfro-show-connect__item").xpath(
@@ -144,7 +147,7 @@ class CfroShowsSpider(scrapy.Spider):
             showName=title[:250],
             source=SOURCE,
             img=web_link(response, image_url, 200),
-            desc=description[:4000],
+            desc=show_description(response),
             host=host[:150] or None,
             internal_link=url,
             ext_link=web_link(response, website, 250),
