@@ -1,10 +1,18 @@
 .flexRow {
   display: flex;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   justify-content: center;
   align-items: center;
+  gap: 10px;
+}
 
-  span:not(:first-child) {
-    margin-left: 10px;
-  }
+.favouriteAndRss {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.favouriteButton[aria-pressed='true'] {
+  color: var(--brand-colour);
+  fill: currentColor;
 }

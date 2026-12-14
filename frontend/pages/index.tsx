@@ -1,5 +1,5 @@
 import Head from 'next/head'
-import { usePageShows } from '../hooks/queries/shows';
+import { useCatalog, usePageShows } from '../hooks/queries/shows';
 import { useSuggestions } from '../hooks/useSuggestions';
 import { getTags } from '../hooks/queries/tags'; 
 import { dehydrate, QueryClient} from 'react-query';
@@ -7,6 +7,7 @@ import { Server, Client } from "react-hydration-provider";
 import ContentSection from '../components/generic/layout/ContentSection/contentSection';
 import CardContent from '../components/compodioSpecific/show/showCards/cardContent/CardContent';
 import CardCollection from '../components/generic/layout/cardElements/cardCollection/CardCollection';
+import { useFavouritesStore } from '../stores/favouritesStore';
  
 // export async function getServerSideProps() {
 //   const queryClient = new QueryClient();
@@ -23,8 +24,30 @@ import CardCollection from '../components/generic/layout/cardElements/cardCollec
 //   }
 // }
 
+function FavouritesSection({ showIds }: { showIds: string[] }) {
+  const catalog = useCatalog();
+  const ids = new Set(showIds);
+  // The catalogue is ordered by latest episode date, newest first.
+  const favourites = catalog.data?.filter(show => ids.has(String(show.id)));
+
+  if (favourites?.length === 0) return null;
+
+  return (
+    <ContentSection heading="Favourites" tag="h2">
+      {catalog.isLoading && <p role="status">Loading favourites…</p>}
+      {!favourites && catalog.isError &&
+        <p role="status">Could not load favourites. <button type="button" onClick={() => catalog.refetch()}>Retry</button></p>
+      }
+      {favourites &&
+        <CardCollection cardDataCollection={favourites} CardContent={CardContent} singleRow={true} />
+      }
+    </ContentSection>
+  );
+}
+
 export default function Home() {
   const { data: shows, isLoading, isError, retry } = usePageShows('home');
+  const favouriteIds = useFavouritesStore(state => state.showIds);
 
   // if (!shows ){
   //   return;
@@ -48,6 +71,8 @@ export default function Home() {
             </p>         
           
         </ContentSection> 
+
+        {favouriteIds.length > 0 && <FavouritesSection showIds={favouriteIds} />}
         
         {suggestions.length > 0 &&
           <ContentSection heading='Suggestions' tag='h2'>

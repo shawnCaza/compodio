@@ -1,0 +1,22 @@
+.overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 90010;
+  display: grid;
+  place-items: center;
+  padding: 1rem;
+  overflow: auto;
+  background: rgb(0 0 0 / 60%);
+}
+
+.dialog {
+  max-width: 28rem;
+  padding: 1.5rem;
+  border-radius: var(--border-radius);
+  background: var(--header-background-colour);
+  color: var(--header-foreground-colour);
+
+  h2 {
+    margin-top: 0;
+  }
+}

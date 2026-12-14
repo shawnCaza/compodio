@@ -4,6 +4,7 @@ import Branding from "./header/Branding/Branding";
 import SearchContainer from "../search/Search";
 import MainMenu from "./header/MainMenu/MainMenu";
 import { EpisodePlayback } from "../../compodioSpecific/show/episodePlayback/EpisodePlayback";
+import FavouriteNotice from "../../compodioSpecific/show/favourites/FavouriteNotice";
 
 interface layoutProps {
     children: ReactNode
@@ -27,6 +28,7 @@ function Layout({ children}:layoutProps) {
                 </div>
               </EpisodePlayback>
             </div>
+            <FavouriteNotice />
         </>
     )
 } 
