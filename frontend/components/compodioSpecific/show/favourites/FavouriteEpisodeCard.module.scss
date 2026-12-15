@@ -1,0 +1,64 @@
+.card {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.date {
+  font-size: 0.8em;
+  color: var(--header-foreground-contrast-colour);
+}
+
+.title {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.artwork {
+  display: block;
+  aspect-ratio: 16 / 9;
+}
+
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-top: auto;
+  padding: var(--card-padding);
+
+  button {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+  }
+}
+
+.progressEdge {
+  height: 0.3rem;
+
+  progress {
+    display: block;
+    appearance: none;
+    width: 100%;
+    height: 100%;
+    border: 0;
+    border-radius: 0;
+    background: var(--background-contrast-colour);
+    color: var(--brand-colour);
+  }
+
+  progress::-webkit-progress-bar {
+    background: var(--background-contrast-colour);
+  }
+
+  progress::-webkit-progress-value {
+    background: var(--brand-colour);
+  }
+
+  progress::-moz-progress-bar {
+    background: var(--brand-colour);
+  }
+}

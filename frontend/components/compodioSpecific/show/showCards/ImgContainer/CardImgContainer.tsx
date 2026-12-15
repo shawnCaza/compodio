@@ -6,7 +6,7 @@ import styles from './CardImgContainer.module.scss'
 
 
 interface ImgContainerProps {
-    show:Show,
+    show: Pick<Show, 'sizes' | 'slug'>,
 }
 
 function defineDisplaySizes(imgParams:ImgParams) {

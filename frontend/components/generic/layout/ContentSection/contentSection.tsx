@@ -3,6 +3,7 @@ import styles from './ContentSection.module.scss'
 
 interface contentSectionProps {
     heading: string | null,
+    headingAction?: ReactNode,
     tag: keyof JSX.IntrinsicElements, // TODO could constrain to heading tag: https://stackoverflow.com/a/60837221
     centered?: boolean,
     readingWidth?: boolean,
@@ -10,7 +11,7 @@ interface contentSectionProps {
     children: ReactNode
 }
 
-function ContentSection({heading=null, tag:Tag, centered=false, readingWidth=false, spacing='padded', children}:contentSectionProps ) {
+function ContentSection({heading=null, headingAction, tag:Tag, centered=false, readingWidth=false, spacing='padded', children}:contentSectionProps ) {
 
     return (
         <>
@@ -19,7 +20,9 @@ function ContentSection({heading=null, tag:Tag, centered=false, readingWidth=fal
                 + (centered ? " " + styles.centeredSection : '')
                 + (readingWidth ? " " + styles.readingWidth : '')
                 }>
-                <Tag>{heading}</Tag>
+                {headingAction
+                    ? <div className={styles.headingRow}><Tag>{heading}</Tag>{headingAction}</div>
+                    : <Tag>{heading}</Tag>}
                     
                 {children}
                     

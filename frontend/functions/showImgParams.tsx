@@ -10,7 +10,7 @@ interface ImgParams {
 
 export type {ImgParams};
 
-export default function showImgParams(show: Show): ImgParams | undefined {
+export default function showImgParams(show: Pick<Show, 'sizes' | 'slug'>): ImgParams | undefined {
 
     if (!show.sizes) {
       return undefined;
