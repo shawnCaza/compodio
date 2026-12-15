@@ -19,13 +19,13 @@ $include_all = ($_GET['all'] ?? '') === '1';
 $preview_size = 5;
 $limit = $include_all ? '' : 'LIMIT ' . ($preview_size + 1);
 $expired = expired_audio_condition(time());
+$playable = playable_episode_condition($expired);
 
 $stmt = $db->prepare("SELECT e.id, e.ep_date, e.mp3, s.source, s.slug
     FROM episodes e
     JOIN shows s ON s.id = e.show_id
     WHERE e.show_id = ? AND s.canonical_show_id IS NULL
-        AND e.ep_date IS NOT NULL AND e.mp3 REGEXP '^https?://[^/[:space:]]+'
-        AND NOT ({$expired})
+        AND {$playable}
     ORDER BY e.ep_date DESC, e.id DESC {$limit}");
 $stmt->bind_param('i', $show_id);
 $stmt->execute();

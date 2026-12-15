@@ -1,0 +1,21 @@
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem 1rem;
+  margin-block-end: 1rem;
+
+  label {
+    display: grid;
+    gap: 0.25rem;
+    min-width: 0;
+  }
+
+  select {
+    max-width: 100%;
+    padding: 0.5rem;
+  }
+}
+
+.loadMore {
+  margin: 1rem auto 0;
+}

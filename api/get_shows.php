@@ -17,27 +17,21 @@ $membership = curated_show_condition($expired);
 $filter = 's.canonical_show_id IS NULL';
 $home_membership = null;
 $favourite_ids = [];
+$include_favourite_episodes = false;
 if ($view === 'home') {
     $filter = "(s.id IN (SELECT recent.show_id FROM (SELECT show_id, MAX(ep_date) AS latest FROM episodes GROUP BY show_id ORDER BY latest DESC, show_id DESC LIMIT 15) recent) OR {$membership})";
     if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         header('Cache-Control: private, no-store');
-        $submitted_ids = $_POST['favourite_ids'] ?? '';
-        if (!is_string($submitted_ids)) {
+        require_once PRIVATE_PATH . '/favourite_episodes.php';
+        $favourite_ids = favourite_show_ids($_POST['favourite_ids'] ?? '');
+        if ($favourite_ids === null) {
             http_response_code(400);
             echo json_encode(['error' => 'Invalid favourite show IDs']);
             exit;
         }
-        foreach ($submitted_ids === '' ? [] : explode(',', $submitted_ids) as $id) {
-            $validated_id = filter_var($id, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 4294967295]]);
-            if ($validated_id === false) {
-                http_response_code(400);
-                echo json_encode(['error' => 'Invalid favourite show IDs']);
-                exit;
-            }
-            $favourite_ids[$validated_id] = true;
-        }
+        $include_favourite_episodes = ($_POST['favourite_episodes'] ?? '') === '1';
         $home_membership = $filter;
-        if ($favourite_ids) {
+        if ($favourite_ids && !$include_favourite_episodes) {
             $ids_sql = implode(',', array_keys($favourite_ids));
             $filter = "({$home_membership} OR s.id IN ({$ids_sql}))";
         }
@@ -68,7 +62,18 @@ if ($home_membership !== null) {
         if ($on_home) $home[] = $show;
         if (isset($favourite_ids[$show['id']])) $favourites[] = $show;
     }
-    echo json_encode(['shows' => $home, 'favourites' => $favourites]);
+    if ($include_favourite_episodes) {
+        try {
+            $episodes = favourite_episode_page($db, $favourite_ids, $expired);
+        } catch (RuntimeException $error) {
+            http_response_code(500);
+            echo json_encode(['error' => 'Could not load favourite episodes']);
+            exit;
+        }
+        echo json_encode(['shows' => $home, 'favouriteEpisodes' => $episodes]);
+    } else {
+        echo json_encode(['shows' => $home, 'favourites' => $favourites]);
+    }
     exit;
 }
 $cache_seconds = 600;

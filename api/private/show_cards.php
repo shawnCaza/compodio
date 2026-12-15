@@ -11,6 +11,11 @@ function expired_audio_condition($now)
     return implode(' OR ', $expired);
 }
 
+function playable_episode_condition($expired)
+{
+    return "e.ep_date IS NOT NULL AND e.mp3 REGEXP '^https?://[^/[:space:]]+' AND NOT ({$expired})";
+}
+
 function curated_show_condition($expired)
 {
     $ids = '99,146,200,83,112,175,206,94,90,118,150,126,270053,270105,270056,270042,270114,269984,270100,159,193,1344,3033,270094,178,1491,270039,111,219,182,967602,270135,1638816';
