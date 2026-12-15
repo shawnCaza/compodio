@@ -1,14 +1,15 @@
+import re
+
 import scrapy
 from radio_scrape.radio_scrape.items import ExtFeedItem
 from radio_scrape.radio_scrape.pipeline_definitions import external_feed_pipelines
 from scrapy.crawler import CrawlerProcess
 from scrapy.exceptions import IgnoreRequest
 
-from scrapy.spiders import CrawlSpider, Rule, Request
+from scrapy.http import HtmlResponse
 from scrapy.linkextractors import LinkExtractor
 
-from urllib.parse import urljoin, urlparse
-import requests
+from urllib.parse import urlparse, urlunparse
 
 from radio_scrape.radio_scrape.scraper_MySQL import MySQL
 
@@ -26,13 +27,6 @@ def camel_case_split(str):
 
 def get_domain(url):
     return (urlparse(url).hostname or "").rstrip(".")
-
-
-def generate_key_from_link(link):
-    parsed_uri = urlparse(link)
-    # remove non alphabet characters from netloc
-    domain_key = "".join([char for char in parsed_uri.netloc if char.isalpha()])
-    return domain_key
 
 
 # Don't want to crawl all of twitter
@@ -122,13 +116,6 @@ def is_station_url(url):
     )
 
 
-def skip_station_redirect(response, *args, **kwargs):
-    if response.is_redirect:
-        target = urljoin(response.url, response.headers["Location"])
-        if is_station_url(target):
-            raise IgnoreRequest(f"Station URL skipped: {target}")
-
-
 def is_blocked_domain(domain):
     labels = domain.split(".")
     return any(
@@ -139,10 +126,67 @@ def is_blocked_domain(domain):
     )
 
 
+def web_url(url):
+    try:
+        parts = urlparse((url or "").strip())
+        if parts.scheme in ("http", "https") and parts.hostname and parts.username is None:
+            return parts._replace(fragment="").geturl()
+    except ValueError:
+        pass
+    return None
+
+
+def podcast_page(url):
+    """Identify a public show page from its platform and path."""
+    url = web_url(url)
+    if not url:
+        return None
+    parts = urlparse(url)
+    host = parts.hostname.removeprefix("www.")
+    path = parts.path.rstrip("/")
+    if host in {"podcasts.apple.com", "itunes.apple.com"} and "/podcast/" in path:
+        return "apple", url
+    if ((host == "podcasts.google.com" and path.startswith("/feed/"))
+            or (host == "google.com" and path == "/podcasts")):
+        return "google", url
+    if host == "open.spotify.com" and re.fullmatch(r"/(?:intl-[a-z-]+/)?show/[a-zA-Z0-9]{22}", path):
+        platform = "spotify"
+    elif host == "podbean.com" and re.fullmatch(r"/podcast-detail/[^/]+", path):
+        platform = "podbean"
+    elif re.fullmatch(r"[a-z0-9-]+\.podbean\.com", host) and not path:
+        reserved = {"api", "blog", "dashboard", "feed", "help", "login", "m", "player", "support"}
+        if host.split(".")[0] in reserved:
+            return None
+        platform = "podbean"
+    elif host == "soundcloud.com" and re.fullmatch(r"/[a-z0-9_-]+(?:/sets/[a-z0-9_-]+)?", path):
+        reserved = {"discover", "search", "charts", "upload", "stream", "you", "terms-of-use", "privacy", "settings"}
+        if path.split("/")[1] in reserved:
+            return None
+        platform = "soundcloud"
+    else:
+        return None
+    return platform, urlunparse(("https", host, path or "/", "", "", ""))
+
+
+def page_matches_show(response, show_name):
+    if not isinstance(response, HtmlResponse):
+        return False
+
+    def words(value):
+        return " ".join(re.findall(r"[^\W_]+", value.casefold()))
+
+    titles = response.css('meta[property="og:title"]::attr(content), title::text').getall()
+    titles.extend(node.xpath("string(.)").get() for node in response.css("h1"))
+    name = words(show_name or "")
+    return bool(name) and any(f" {name} " in f" {words(title)} " for title in titles if title)
+
+
 class SkipStationRequests:
     def process_request(self, request, spider):
         if is_station_url(request.url):
-            raise IgnoreRequest(f"Station URL skipped: {request.url}")
+            host = get_domain(request.url).removeprefix("www.")
+            if request.meta.get("station_seed_host") != host:
+                raise IgnoreRequest(f"Station URL skipped: {request.url}")
 
 
 class ExtSiteSpider(scrapy.Spider):
@@ -151,129 +195,101 @@ class ExtSiteSpider(scrapy.Spider):
     custom_settings = {
         "ITEM_PIPELINES": external_feed_pipelines(),
         "DOWNLOADER_MIDDLEWARES": {SkipStationRequests: 50},
+        "DOWNLOAD_TIMEOUT": 20,
+        "CONCURRENT_REQUESTS_PER_DOMAIN": 2,
     }
 
-    mySQL = MySQL()
-    show_results = [
-        show
-        for show in mySQL.get_shows_ext_sites()
-        if not is_station_url(show["ext_link"])
-    ]
-
-    allowed_domains = [
-        domain
-        for domain in (get_domain(show["ext_link"]) for show in show_results)
-        if domain and not is_blocked_domain(domain)
-    ]
-    print("allowed:", allowed_domains)
-
-    # initialize link extractor, deny links with a depth of 2 or more
-    link_extractor = LinkExtractor(
-        deny=r"/\w+/\w+", allow_domains=allowed_domains, unique=True
-    )
+    database = MySQL()
 
     def start_requests(self):
+        for show in self.database.get_shows_ext_sites():
+            external = web_url(show["ext_link"])
+            station = web_url(show["internal_link"])
+            if external and not is_station_url(external):
+                yield scrapy.Request(external, cb_kwargs={"show": show}, dont_filter=True)
+            elif not (show["ext_link"] or "").strip() and station and is_station_url(station):
+                yield scrapy.Request(
+                    station, callback=self.parse_station, cb_kwargs={"show": show},
+                    meta={"station_seed_host": get_domain(station).removeprefix("www.")},
+                    dont_filter=True,
+                )
 
-        for show in self.show_results:
+    def parse_station(self, response, show):
+        # Read the known program page without crawling the rest of the station site.
+        if not is_station_url(response.url) or not page_matches_show(response, show["showName"]):
+            return
 
+        websites = set()
+        for anchor in response.css("a[href]"):
+            label = " ".join(anchor.xpath("string(.)").get().lower().split())
+            url = web_url(response.urljoin(anchor.attrib["href"]))
+            if (label in {"website", "show website", "official website", "visit website"}
+                    and url and not is_station_url(url) and not podcast_page(url)
+                    and not is_blocked_domain(get_domain(url))):
+                websites.add(url)
+
+        if len(websites) == 1:
             yield scrapy.Request(
-                show["ext_link"], meta={"id": show["id"], "showName": show["showName"]}
+                next(iter(websites)), callback=self.parse, cb_kwargs={"show": show, "save_website": True},
+                dont_filter=True,
+            )
+        yield from self.platform_requests(response, show, save_website=not websites)
+
+    def platform_requests(self, response, show, save_website=False):
+        pages = dict.fromkeys(
+            page for href in response.css("a::attr(href)").getall()
+            if (page := podcast_page(response.urljoin(href)))
+        )
+        website_candidates = [page for page in pages if page[0] in {"podbean", "soundcloud"}]
+        fallback = website_candidates[0] if save_website and len(website_candidates) == 1 else None
+        for platform, url in pages:
+            yield scrapy.Request(
+                url, callback=self.parse_platform,
+                cb_kwargs={"show": show, "platform": platform, "save_website": (platform, url) == fallback},
+                dont_filter=True,
             )
 
-    def parse(self, response):
+    def parse(self, response, show, save_website=False):
+        page = podcast_page(response.url)
+        if page:
+            items = list(self.parse_platform(response, show, page[0], save_website))
+            yield from items
+            if items and page[0] in {"podbean", "soundcloud"}:
+                yield from (request for request in self.platform_requests(response, show) if request.url != page[1])
+            return
 
-        print("\n--------------------------------------------\n")
-        print(response.url)
-        links = response.css("a::attr(href)").getall()
+        if save_website:
+            url = web_url(response.url)
+            if (not url or len(url) > 250 or is_blocked_domain(get_domain(url))
+                    or not page_matches_show(response, show["showName"])):
+                return
+            self.database.fill_show_website(show["id"], url)
 
-        # Get show name from passed meta data
-        show_name = response.meta["showName"]
+        requests = list(self.platform_requests(response, show))
+        yield from requests
+        host = get_domain(response.url)
+        if not requests and host and not is_blocked_domain(host) and response.meta.get("depth", 0) < 2:
+            extractor = LinkExtractor(deny=r"/\w+/\w+", allow_domains=[host], unique=True)
+            for link in extractor.extract_links(response):
+                if not is_station_url(link.url) and not is_blocked_domain(get_domain(link.url)):
+                    yield response.follow(link.url, callback=self.parse, cb_kwargs={"show": show})
 
-        # Create list of podcast domains
-        # itunes is outdated, but links currently redirect to apple
-        podcast_domains = [
-            "podcasts.apple.com",
-            "itunes.apple.com",
-            "spotify.com/show",
-            "podcasts.google.com",
-            "google.com/podcasts",
-        ]
+    def parse_platform(self, response, show, platform, save_website=False):
+        page = podcast_page(response.url)
+        title = (show["showName"] or "").strip()
+        if not page or page[0] != platform or not title or len(page[1]) > 300:
+            return
+        if platform in {"podbean", "soundcloud"}:
+            if not page_matches_show(response, title):
+                return
+            if save_website and len(page[1]) <= 250:
+                self.database.fill_show_website(show["id"], page[1])
+        elif title.lower() not in response.text.lower() and camel_case_split(title).lower() not in response.text.lower():
+            return
 
-        feed_types = ["apple", "apple", "spotify", "google", "google"]
-
-        # Filter out links that are not podcasts
-        podcast_links = [
-            link
-            for link in links
-            if not is_station_url(response.urljoin(link))
-            and any(domain in link for domain in podcast_domains)
-        ]
-
-        if len(podcast_links):
-
-            for pod_link in podcast_links:
-                print("\n\n~~~~~~~~~ {pod_link} ~~~~~~\n\n")
-
-                # Because a shows website may link to other podcasts we need to validate if the podcast feed link contains text matching the title of the current show
-                # Because some shows like 'FoodFarm Talk' may not use camel case in their feed link we need to check both variations
-
-                try:
-                    r = requests.get(
-                        pod_link, hooks={"response": skip_station_redirect}
-                    )
-                except IgnoreRequest:
-                    continue
-
-                # check if show name is in text content
-                if (
-                    show_name.lower() not in r.text.lower()
-                    and camel_case_split(show_name).lower() not in r.text.lower()
-                ):
-                    print("Show name not in text content, skipping link")
-                    print("Show name not in text content, skipping link")
-                    continue
-
-                feed_type = feed_types[
-                    feed_types.index(
-                        [
-                            feed_type
-                            for feed_type in feed_types
-                            if feed_type in pod_link
-                        ][0]
-                    )
-                ]
-
-                if feed_type == "apple" and ".mp4" in r.text:
-                    # Apple also has video podcasts (used by democracy now). Need to note the difference
-                    feed_type = "apple_video"
-
-                # If show name is in text content, then create item
-
-                current_feed_link = ExtFeedItem()
-
-                # Get show id from passed meta data
-                show_id = response.meta["id"]
-                current_feed_link["show_id"] = show_id
-
-                current_feed_link["link"] = pod_link
-
-                current_feed_link["feed_type"] = feed_type
-
-                yield current_feed_link
-
-        elif self.allowed_domains:
-            # If no podcast links, then use linkextractor to find links to other pages
-            # and follow them
-
-            for link in self.link_extractor.extract_links(response):
-                if is_station_url(link.url) or is_blocked_domain(get_domain(link.url)):
-                    continue
-
-                yield Request(
-                    link.url,
-                    meta={"id": response.meta["id"], "showName": show_name},
-                    callback=self.parse,
-                )
+        if platform == "apple" and ".mp4" in response.text:
+            platform = "apple_video"
+        yield ExtFeedItem(show_id=show["id"], link=page[1], feed_type=platform)
 
 
 if __name__ == "__main__":

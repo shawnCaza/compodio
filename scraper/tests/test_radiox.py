@@ -26,3 +26,20 @@ class RadioxTests(unittest.TestCase):
         self.assertIn('Recurring music quiz', description)
         self.assertNotIn('hiddenEmail', description)
         self.assertNotIn('<img', description)
+
+    def test_profile_drops_cloaked_email_notice_and_keeps_surrounding_text(self):
+        body = """
+            <h1 class="page-header">TRAP Radio</h1>
+            <div itemprop="articleBody">
+                <p>Musik und Gespräche.</p>
+                <p>→ <span id="cloak123">Diese E-Mail-Adresse ist vor Spambots geschützt!<br>
+                    Zur Anzeige muss JavaScript eingeschaltet sein!</span><script>cloak();</script></p>
+                <p>→ <a href="https://example.com/trap">www.example.com/trap</a></p>
+                <p>Bild: Redaktion.</p>
+            </div>
+        """
+        response = HtmlResponse("https://www.radiox.de/sendungen/trap-radio", body=body, encoding="utf-8")
+        self.assertEqual(
+            programme_info(response),
+            ("TRAP Radio", "Musik und Gespräche.\n\n→ www.example.com/trap\n\nBild: Redaktion."),
+        )

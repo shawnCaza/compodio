@@ -3,12 +3,31 @@ import logging
 import os
 import time
 from dataclasses import asdict
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import mysql.connector as mysql
 from dotenv import dotenv_values
 
 from radio_scrape.radio_scrape.description_format import plain_description
+
+
+RECENT_PODCAST_EPISODE = """
+    EXISTS (
+        SELECT 1 FROM episodes
+        WHERE episodes.show_id = shows.id AND episodes.ep_date BETWEEN %s AND %s
+    )
+"""
+
+
+def podcast_lookup_episode_window():
+    """Return the last seven days in the timezone used by episode dates."""
+    now = datetime.now(timezone.utc)
+    episode_timezone = ZoneInfo("America/Toronto")
+    cutoff = (now - timedelta(days=7)).astimezone(episode_timezone).replace(tzinfo=None)
+    local_now = now.astimezone(episode_timezone).replace(tzinfo=None)
+    return cutoff, local_now
 
 
 class MySQL:  # ------------------------------------------------------
@@ -129,7 +148,7 @@ class MySQL:  # ------------------------------------------------------
         query = """INSERT INTO shows (`showName`, `source`, `img`, `desc`, `host`, `internal_link`, `ext_link`, `email`, `duration`, `slug`)
                  VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) as new
                  ON DUPLICATE KEY UPDATE
-                `showName` = new.`showName`, `source` = new.`source`, `img` = new.`img`, `desc` = new.`desc`, `host` = new.`host`, `internal_link` = new.`internal_link`, `ext_link` = new.`ext_link`, `email` = new.`email`, `duration` = new.`duration`, `slug` = new.`slug`;
+                `showName` = new.`showName`, `source` = new.`source`, `img` = new.`img`, `desc` = new.`desc`, `host` = new.`host`, `internal_link` = new.`internal_link`, `ext_link` = COALESCE(NULLIF(TRIM(new.`ext_link`), ''), shows.`ext_link`), `email` = new.`email`, `duration` = new.`duration`, `slug` = new.`slug`;
                 """
         # print("""INSERT INTO shows (showName, source, img, desc, host, internal_link, ext_link, email) VALUES ('%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s')""" % (show['showName'], show['source'], show['img'], show['desc'], show['host'], show['internal_link'], show['ext_link'], show['email']))
 
@@ -260,19 +279,33 @@ class MySQL:  # ------------------------------------------------------
     # ------------------------------------------------------
 
     def get_shows_ext_sites(self):
-        # connect to MySQL
         conn, cursor = self.connect()
-        self.use_compodio_DB(cursor)
-        # select data
-        cursor.execute(
-            """
-            SELECT id, showName, ext_link 
-            FROM shows
-            WHERE ext_link != ''
-        """
-        )
+        try:
+            cursor.execute(
+                f"""SELECT id, showName, ext_link, internal_link
+                    FROM shows
+                    WHERE canonical_show_id IS NULL
+                      AND (NULLIF(TRIM(ext_link), '') IS NOT NULL
+                           OR NULLIF(TRIM(internal_link), '') IS NOT NULL)
+                      AND {RECENT_PODCAST_EPISODE}""",
+                podcast_lookup_episode_window(),
+            )
+            return cursor.fetchall()
+        finally:
+            self.close(cursor, conn)
 
-        return cursor.fetchall()
+    def fill_show_website(self, show_id, website):
+        conn, cursor = self.connect()
+        try:
+            cursor.execute(
+                """UPDATE shows SET ext_link = %s
+                   WHERE id = %s AND NULLIF(TRIM(ext_link), '') IS NULL""",
+                (website, show_id),
+            )
+            conn.commit()
+        finally:
+            self.close(cursor, conn)
+
 
     # ------------------------------------------------------
 
@@ -480,10 +513,17 @@ class MySQL:  # ------------------------------------------------------
 
     def get_shows_without_ext_feed_link_by_feedType(self, feedType):
         conn, cursor = self.connect()
-        self.use_compodio_DB(cursor)
-
-        cursor.execute(
-            f"""select * from shows where id not in (select show_id from ext_feed_links where feedType = '{feedType}')""",
-        )
-
-        return cursor.fetchall()
+        try:
+            self.use_compodio_DB(cursor)
+            cursor.execute(
+                f"""SELECT * FROM shows
+                    WHERE NOT EXISTS (
+                        SELECT 1 FROM ext_feed_links
+                        WHERE ext_feed_links.show_id = shows.id AND feedType = %s
+                    )
+                      AND {RECENT_PODCAST_EPISODE}""",
+                (feedType, *podcast_lookup_episode_window()),
+            )
+            return cursor.fetchall()
+        finally:
+            self.close(cursor, conn)

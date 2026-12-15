@@ -3,7 +3,7 @@ import { useRouter } from 'next/router'
 import { dehydrate, QueryClient} from 'react-query';
 import { Server, Client } from "react-hydration-provider";
 
-import {GoGlobe} from 'react-icons/go';
+import {GoGlobe, GoLinkExternal} from 'react-icons/go';
 import {CiClock2} from 'react-icons/ci';
 import {IoPeopleSharp, IoPlaySharp} from 'react-icons/io5';
 import {IoTimeSharp} from 'react-icons/io5';
@@ -79,6 +79,18 @@ function LinkIcon({icon, label, txt, link=undefined, onActivate }:LinkIconProps)
          
     </div>
   )
+}
+
+function websiteKey(value?: string | null) {
+  if (!value) return undefined;
+  try {
+    const url = new URL(value);
+    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return undefined;
+    url.searchParams.sort();
+    return `${url.host.replace(/^www\./, '')}${url.pathname.replace(/\/+$/, '')}${url.search}`;
+  } catch {
+    return undefined;
+  }
 }
 
 function EpisodePlayRow({ episode, showId, showName }: { episode: ShowEpisode; showId: string; showName: string }) {
@@ -160,6 +172,11 @@ export default function ShowPage() {
 
   const description = show.desc?.replace(/\r\n?/g, '\n').trim();
   const paragraphs = description ? description.split(/\n(?:[^\S\n]*\n)+/) : [];
+  const externalLink = show.ext_link?.trim();
+  const externalWebsiteKey = websiteKey(externalLink);
+  const showWebsite = externalWebsiteKey && externalWebsiteKey !== websiteKey(show.internal_link)
+    ? externalLink
+    : undefined;
 
   return (
     <>
@@ -206,7 +223,8 @@ export default function ShowPage() {
         <div className={styles.iconDetailsList}>
           {show.host && <LinkIcon icon={<IoPeopleSharp/>} label='Host' txt={show.host} />}
           
-          <LinkIcon icon={<GoGlobe/>} label='Website' txt={`${show.source.toUpperCase()}`} link={show.internal_link} onActivate={() => recordInteraction(show.id, 'station')} />
+          <LinkIcon icon={<GoGlobe/>} label='Station website' txt={show.source.toUpperCase()} link={show.internal_link} onActivate={() => recordInteraction(show.id, 'station')} />
+          {showWebsite && <LinkIcon icon={<GoLinkExternal/>} label='Show website' txt='Web' link={showWebsite} />}
       
           
           {showLength && 

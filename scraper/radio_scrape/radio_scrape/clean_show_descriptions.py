@@ -2,7 +2,7 @@
 
 import argparse
 
-from .description_format import omit_protected_email_sentences, plain_description
+from .description_format import omit_protected_email_sentences, omit_radiox_email_notice, plain_description
 from .scraper_MySQL import MySQL
 
 
@@ -29,6 +29,8 @@ def main():
             clean = plain_description(row["desc"])
             if row["source"] == "kfai":
                 clean = omit_protected_email_sentences(clean)
+            elif row["source"] == "radiox":
+                clean = omit_radiox_email_notice(clean)
             if clean != row["desc"]:
                 updates.append((clean, row["id"]))
         if args.apply:

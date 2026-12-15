@@ -7,9 +7,8 @@ from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 import scrapy
-from w3lib.html import remove_tags, remove_tags_with_content
-
 from radio_scrape.radio_scrape.archive_audio import mp3_range_request, mp3_range_size
+from radio_scrape.radio_scrape.description_format import format_description, omit_radiox_email_notice
 from radio_scrape.radio_scrape.items import EpisodeItem, ShowItem
 from radio_scrape.radio_scrape.pipeline_definitions import episode_pipelines, show_pipelines
 from radio_scrape.radio_scrape.scraper_MySQL import MySQL
@@ -54,12 +53,20 @@ def replay(response, now):
 
 def programme_info(response):
     title = response.css(".page-header").xpath("normalize-space(.)").get(default="")
-    description = response.css('[itemprop="articleBody"]').get(default="")
-    description = remove_tags_with_content(description, which_ones=("script", "style"))
-    description = remove_tags(description, keep=("p", "br", "strong", "em", "b", "ul", "ol", "li", "a"))
-    if not title or not remove_tags(description).strip():
+    description = omit_radiox_email_notice(format_description(response.css('[itemprop="articleBody"]')))
+    if not title or not description:
         return None
-    return title, description[:4000]
+    return title, description
+
+
+def programme_image(response):
+    for src in response.css('[itemprop="articleBody"] img::attr(src)').getall():
+        image = response.urljoin(src)
+        parts = urlsplit(image)
+        if (parts.scheme == "https" and parts.netloc == "www.radiox.de"
+                and parts.path.startswith("/images/alle-sendungen/") and len(image) <= 200):
+            return image
+    return None
 
 
 class RadioxArchiveSpider(scrapy.Spider):
@@ -102,9 +109,8 @@ class RadioxShowsSpider(RadioxArchiveSpider):
         if details is None or show_key(details[0]) in self.excluded:
             return
         title, description = details
-        # Programme artwork lives under /images/, which the station's robots.txt disallows.
         yield ShowItem(showName=self.shows.get(response.url, {}).get("showName", title)[:250],
-                       source=SOURCE, img=None, desc=description, internal_link=response.url,
+                       source=SOURCE, img=programme_image(response), desc=description, internal_link=response.url,
                        host=None, ext_link=None, email=None, duration=None)
 
 

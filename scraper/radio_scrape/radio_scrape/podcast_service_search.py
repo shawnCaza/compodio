@@ -21,7 +21,7 @@ def search_external_podcast_services():
 
 
 def find_apple_feeds():
-    # get all shows without external links
+    # Check recently active shows missing an Apple Podcasts link.
     shows = mySQL.get_shows_without_ext_feed_link_by_feedType("apple")
     for show in shows:
         apple_link, rss_link = search_itunes_api(show)
@@ -156,18 +156,22 @@ def search_spotify_api(show):
 
 def verified_show_match(show, text_to_search, artist, description):
     # Lets look for clues that will help us determine if this is the correct podcast
+    source = (show["source"] or "").strip()
+    local_description = (show["desc"] or "").strip()
+    local_description_start = local_description.split("</p>")[0].replace("<p>", "").strip()
+    artist = (artist or "").strip()
 
     # Define city associated with show, so we can search for it in the description later
-    if show["source"] == "cfru":
+    if source == "cfru":
         city = "guelph"
-    elif show["source"] == "ciut":
+    elif source == "ciut":
         city = "toronto"
-    elif show["source"] == "ckut":
+    elif source == "ckut":
         city = "montreal"
     else:
         city = None
 
-    if show["source"].upper() in text_to_search:
+    if source and source.upper() in text_to_search:
         print("- show source reference found")
         return True
 
@@ -175,14 +179,11 @@ def verified_show_match(show, text_to_search, artist, description):
         print("- show host found in artistName")
         return True
 
-    elif artist in show["desc"] and artist not in show["showName"]:
+    elif artist and artist in local_description and artist not in show["showName"]:
         print("- show artist found in podcast description")
         return True
 
-    elif (
-        len(show["desc"])
-        and show["desc"].split("</p>")[0].replace("<p>", "") in description
-    ):
+    elif local_description_start and local_description_start in description:
         print("- show description found in podcast description")
         return True
 

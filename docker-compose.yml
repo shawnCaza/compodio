@@ -100,6 +100,8 @@ services:
       - DB_PORT=${DB_DOCKER_PORT}
       - spotify_client_id=${SPOTIFY_CLIENT_ID}
       - spotify_client_secret=${SPOTIFY_CLIENT_SECRET}
+      - TADDY_USER_ID=${TADDY_USER_ID:-}
+      - TADDY_API_KEY=${TADDY_API_KEY:-}
 
 
 volumes:

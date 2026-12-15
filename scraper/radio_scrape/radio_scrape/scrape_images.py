@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from dataclasses import dataclass, field
 from collections.abc import Iterator
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import urldefrag, urljoin, urlsplit
 
 from PIL import Image, ImageOps, UnidentifiedImageError
 from dotenv import load_dotenv
@@ -31,6 +31,7 @@ from radio_scrape.radio_scrape.scraper_MySQL import MySQL
 
 logger.add("logs/radio_scrape.log", format="{time} {level} {message}", level="INFO")
 CHECK_DELAY = 1.5
+CHECK_INTERVAL = 30 * 24 * 60 * 60
 DOWNLOAD_DELAY = 90
 DAILY_HOST_LIMIT = 12
 BACKOFF_START = 60
@@ -141,8 +142,11 @@ class RequestResult:
 class HostRequestLimits:
     """Persist request budgets and cooldowns across scraper runs."""
 
-    def __init__(self, connection):
+    def __init__(self, connection, shows=()):
         self.connection = connection
+        migrate_checks = not connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'image_checks'"
+        ).fetchone()
         connection.executescript("""
             CREATE TABLE IF NOT EXISTS host_limits (
                 host TEXT PRIMARY KEY, day TEXT NOT NULL, requests INTEGER NOT NULL,
@@ -150,6 +154,9 @@ class HostRequestLimits:
             );
             CREATE TABLE IF NOT EXISTS show_checks (
                 show_id INTEGER PRIMARY KEY, checked_at REAL NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS image_checks (
+                url TEXT PRIMARY KEY, checked_at REAL NOT NULL
             );
         """)
         self.hosts = {
@@ -159,6 +166,20 @@ class HostRequestLimits:
             )
         }
         self.last_checked = dict(connection.execute("SELECT show_id, checked_at FROM show_checks"))
+        if migrate_checks:
+            with connection:
+                for show in shows:
+                    if show.image_url and show.id in self.last_checked:
+                        connection.execute(
+                            "INSERT INTO image_checks VALUES (?, ?) ON CONFLICT(url) DO UPDATE SET "
+                            "checked_at = MAX(checked_at, excluded.checked_at)",
+                            (_image_key(show.image_url), self.last_checked[show.id]),
+                        )
+        self.image_checks = dict(connection.execute("SELECT url, checked_at FROM image_checks"))
+
+    def recently_checked(self, url):
+        checked_at = self.image_checks.get(_image_key(url))
+        return checked_at is not None and time.time() - checked_at < CHECK_INTERVAL
 
     def _save(self, host, state):
         with self.connection:
@@ -173,8 +194,13 @@ class HostRequestLimits:
         previous_day, requests, failures, retry_at = self.hosts.get(host, ("", 0, 0, 0))
         self._save(host, (day, (requests if previous_day == day else 0) + 1, failures, retry_at))
         if job.is_initial_request:
+            checked_at = time.time()
+            key = _image_key(job.show.image_url)
             with self.connection:
-                self.connection.execute("REPLACE INTO show_checks VALUES (?, ?)", (job.show.id, time.time()))
+                self.connection.execute("REPLACE INTO show_checks VALUES (?, ?)", (job.show.id, checked_at))
+                self.connection.execute("REPLACE INTO image_checks VALUES (?, ?)", (key, checked_at))
+            self.last_checked[job.show.id] = checked_at
+            self.image_checks[key] = checked_at
 
     def remaining_backoff(self, host):
         return max(0, self.hosts.get(host, ("", 0, 0, 0))[3] - time.time())
@@ -201,6 +227,10 @@ class HostRequestLimits:
         day, requests, failures, _ = self.hosts[host]
         if failures:
             self._save(host, (day, requests, 0, 0))
+
+
+def _image_key(url):
+    return urldefrag(url).url
 
 
 def _hostname(url):
@@ -275,7 +305,7 @@ def _process_image(props, body_path, image_root, database):
 
 def _run_jobs(shows, image_root, database, workers=4):
     with closing(sqlite3.connect(pathlib.Path(image_root) / ".image-request-limits.sqlite3")) as state:
-        return _dispatch_jobs(shows, image_root, database, workers, HostRequestLimits(state))
+        return _dispatch_jobs(shows, image_root, database, workers, HostRequestLimits(state, shows))
 
 
 def _dispatch_jobs(shows, image_root, database, workers, limits):
@@ -334,6 +364,9 @@ def _dispatch_jobs(shows, image_root, database, workers, limits):
                         if len(running) >= workers:
                             break
                         job = pending.popleft()
+                        if job.is_initial_request and limits.recently_checked(job.show.image_url):
+                            counts["recent"] += 1
+                            continue
                         host = _hostname(job.url)
                         day = datetime.now(timezone.utc).date().isoformat()
                         if (host in paused_hosts or limits.exhausted(host, day)
@@ -438,6 +471,7 @@ def _dispatch_jobs(shows, image_root, database, workers, limits):
                 logger.info(
                     f"Image scrape summary: checked={counts['checked']}, updated={counts['updated']}, "
                     f"unchanged={counts['unchanged']}, missing={counts['missing']}, "
+                    f"recent={counts['recent']}, "
                     f"failed={counts['failed']}, deferred={counts['deferred']}, "
                     f"elapsed={time.monotonic() - started:.1f}s"
                 )

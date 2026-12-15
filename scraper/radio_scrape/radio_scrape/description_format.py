@@ -16,6 +16,21 @@ ANGLE_QUOTES = re.compile(
 PROTECTED_EMAIL = re.compile(r"\[email\s+protected\]", re.IGNORECASE)
 SENTENCE_BREAK = re.compile(r"(?<=[.!?])[ \t]+")
 CONTACT_LEAD_IN = re.compile(r"\b(?:contact|e-?mail|reach|send|write)\b.*(?:\b(?:at|to)\s*:?|:)$", re.IGNORECASE)
+RADIOX_EMAIL_NOTICE = re.compile(
+    r"(?:→[ \t]*)?Diese\s+E-Mail-Adresse\s+ist\s+vor\s+Spambots\s+geschützt!\s*"
+    r"Zur\s+Anzeige\s+muss\s+JavaScript\s+eingeschaltet\s+sein!",
+    re.IGNORECASE,
+)
+
+
+def omit_radiox_email_notice(description):
+    """Drop Radio X's stock email notice while keeping nearby links and credits."""
+    if not description:
+        return description
+    cleaned, count = RADIOX_EMAIL_NOTICE.subn("", description)
+    if not count:
+        return description
+    return re.sub(r"\n(?:[ \t]*\n){2,}", "\n\n", cleaned).strip()
 
 
 def omit_protected_email_sentences(description):
