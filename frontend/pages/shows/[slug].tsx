@@ -1,4 +1,5 @@
 import { Fragment, useState } from 'react';
+import Head from 'next/head';
 import { useRouter } from 'next/router'
 import { dehydrate, QueryClient} from 'react-query';
 import { Server, Client } from "react-hydration-provider";
@@ -41,20 +42,27 @@ import styles from './showsPage.module.scss'
 //     }
 //   }
 
+interface ShowPageProps {
+  initialShowName: string | null;
+}
+
 export async function getServerSideProps(context: { params?: { slug?: string } }) {
   const slug = context.params?.slug;
   const base = process.env.INTERNAL_API_URI || process.env.NEXT_PUBLIC_API_URI;
   if (slug && base) {
     try {
-      const response = await fetch(`${base}/show_alias.php?slug=${encodeURIComponent(slug)}`);
+      const response = await fetch(`${base}/show_alias.php?slug=${encodeURIComponent(slug)}&includeTitle=1`);
       if (!response.ok) throw new Error('Alias lookup failed');
-      const alias = await response.json();
-      if (alias?.slug) return { redirect: { destination: `/shows/${encodeURIComponent(alias.slug)}`, permanent: true } };
+      const show = await response.json();
+      if (typeof show?.slug === 'string' && show.slug) {
+        return { redirect: { destination: `/shows/${encodeURIComponent(show.slug)}`, permanent: true } };
+      }
+      if (typeof show?.showName === 'string') return { props: { initialShowName: show.showName.trim() || null } };
     } catch (error) {
       console.error('Could not resolve show alias', error);
     }
   }
-  return { props: {} };
+  return { props: { initialShowName: null } };
 }
 
 
@@ -142,7 +150,7 @@ function OlderEpisodes({ showId, showName, preview }: {
   );
 }
 
-export default function ShowPage() {
+export default function ShowPage({ initialShowName }: ShowPageProps) {
   const router = useRouter()
   const querySlug = router.query.slug as string
   const { data: shows, isLoading, isError, retry } = usePageShows('show', querySlug);
@@ -152,10 +160,12 @@ export default function ShowPage() {
   const latestEpisode = episodePreview.data?.episodes[0];
   
   const { cards: suggestions } = useSuggestions(shows, show?.id ?? null);
-  if (!show){
-    if (isLoading) return <p>Loading show...</p>;
-    if (isError) return <p>Could not load show. <button onClick={retry}>Retry</button></p>;
-    return <p>Show not found.</p>;
+  const title = <Head><title>{`${show?.showName?.trim() || initialShowName || 'Show'} | compodio`}</title></Head>;
+  if (!show) {
+    let message = <p>Show not found.</p>;
+    if (isLoading) message = <p>Loading show...</p>;
+    else if (isError) message = <p>Could not load show. <button onClick={retry}>Retry</button></p>;
+    return <>{title}{message}</>;
   }
 
   const description = show.desc?.replace(/\r\n?/g, '\n').trim();
@@ -163,6 +173,7 @@ export default function ShowPage() {
 
   return (
     <>
+    {title}
     <div className={styles.detailAndImageWrapper}>
 
       <div className={styles.showImgWrapper}>
