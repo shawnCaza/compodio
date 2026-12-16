@@ -49,24 +49,19 @@ export default function Favourites() {
           }
           {favouriteIds.length > 0 &&
             <div className={styles.filters}>
-              <label>
-                Show
-                <select value={selectedShow} onChange={event => setShowId(event.target.value)}>
-                  <option value="">All favourite shows</option>
-                  {(returnedShows ?? showOptions).filter(show => favouriteIds.includes(String(show.id))).map(show =>
-                    <option key={show.id} value={show.id}>{show.showName}</option>
-                  )}
-                </select>
-              </label>
-              <label>
-                Listening status
-                <select value={listening} onChange={event => setListening(event.target.value as ListeningFilter)}>
-                  <option value="all">All episodes</option>
-                  <option value="unplayed">Unplayed</option>
-                  <option value="in-progress">In progress</option>
-                  <option value="heard">Played</option>
-                </select>
-              </label>
+              <select aria-label="Show" value={selectedShow} onChange={event => setShowId(event.target.value)}>
+                <option value="">All favourite shows</option>
+                {(returnedShows ?? showOptions).filter(show => favouriteIds.includes(String(show.id))).map(show =>
+                  <option key={show.id} value={show.id}>{show.showName}</option>
+                )}
+              </select>
+              <select aria-label="Listening status" value={listening}
+                onChange={event => setListening(event.target.value as ListeningFilter)}>
+                <option value="all">All episodes</option>
+                <option value="unplayed">Unplayed</option>
+                <option value="in-progress">In progress</option>
+                <option value="heard">Played</option>
+              </select>
             </div>
           }
           {loading && <p role="status">Loading favourite episodes…</p>}
