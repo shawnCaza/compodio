@@ -42,14 +42,17 @@ export function EpisodePlayback({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    usePlaybackProgressStore.getState().hydrate();
+    const { hydrate, syncFromStorage } = usePlaybackProgressStore.getState();
+    hydrate();
     const onPageHide = () => savePosition();
     const onVisibilityChange = () => {
       if (document.visibilityState === 'hidden') savePosition();
     };
+    window.addEventListener('storage', syncFromStorage);
     window.addEventListener('pagehide', onPageHide);
     document.addEventListener('visibilitychange', onVisibilityChange);
     return () => {
+      window.removeEventListener('storage', syncFromStorage);
       window.removeEventListener('pagehide', onPageHide);
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };

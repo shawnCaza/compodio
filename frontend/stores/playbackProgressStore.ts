@@ -12,6 +12,7 @@ interface PlaybackProgressState {
   episodes: Record<string, EpisodeProgress>;
   isHydrated: boolean;
   hydrate: () => void;
+  syncFromStorage: (event: StorageEvent) => void;
   save: (episodeId: string, update: Partial<EpisodeProgress>) => void;
 }
 
@@ -49,6 +50,30 @@ export const usePlaybackProgressStore = create<PlaybackProgressState>((set, get)
       // Playback can still track progress in memory.
     }
     set({ episodes, isHydrated: true });
+  },
+
+  syncFromStorage: event => {
+    if (event.key !== null && !event.key.startsWith(progressKeyPrefix)) return;
+
+    try {
+      const storage = window.localStorage;
+      if (event.storageArea !== storage) return;
+      if (event.key === null) {
+        set({ episodes: {}, isHydrated: false });
+        get().hydrate();
+        return;
+      }
+
+      const episodeId = event.key.slice(progressKeyPrefix.length);
+      if (!/^[1-9][0-9]*$/.test(episodeId)) return;
+      const progress = parseProgress(storage.getItem(event.key));
+      const episodes = { ...get().episodes };
+      if (progress) episodes[episodeId] = progress;
+      else delete episodes[episodeId];
+      set({ episodes });
+    } catch {
+      // Keep the in-memory progress when storage is unavailable.
+    }
   },
 
   save: (episodeId, update) => {

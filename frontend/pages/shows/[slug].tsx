@@ -21,6 +21,7 @@ import EpDate from '../../components/compodioSpecific/show/epDate/EpDate';
 import { useEpisodePlayback } from '../../components/compodioSpecific/show/episodePlayback/EpisodePlayback';
 import { ShowEpisode, useShowEpisodes } from '../../hooks/queries/showEpisodes';
 import { usePageShows } from '../../hooks/queries/shows';
+import { usePlaybackProgressStore } from '../../stores/playbackProgressStore';
 import TagsContainer from '../../components/generic/layout/cardElements/TagsContainer/TagsContainer';
 
 import styles from './showsPage.module.scss'
@@ -91,15 +92,19 @@ function LinkIcon({icon, label, txt, link=undefined, onActivate }:LinkIconProps)
 
 function EpisodePlayRow({ episode, showId, showName }: { episode: ShowEpisode; showId: string; showName: string }) {
   const playEpisode = useEpisodePlayback();
+  const progress = usePlaybackProgressStore(state => state.episodes[episode.id]);
+  const action = progress?.heard ? 'Play again' : progress && progress.position > 0 ? 'Resume' : 'Play';
   const dateId = `episode-date-${episode.id}`;
   const playLabelId = `play-episode-${episode.id}`;
 
   return (
     <div className={styles.episodePlayRow}>
       <button type="button" aria-labelledby={`${playLabelId} ${dateId}`}
-        onClick={() => playEpisode({ ...episode, showId, showName })}>
-        <span id={playLabelId} className="screen-reader-text">Play episode from</span>
+        onClick={() => playEpisode({ ...episode, showId, showName }, progress?.heard)}>
         <IoPlaySharp aria-hidden="true" />
+        <span id={playLabelId} className={action === 'Play' ? 'screen-reader-text' : undefined}>
+          {action === 'Play' ? 'Play episode from' : action}
+        </span>
       </button>
       <p id={dateId}><EpDate dtStr={episode.date} /></p>
     </div>
