@@ -113,7 +113,6 @@ export default function Home() {
         <title>compodio</title>
         <meta name="description" content="Podcast feeds for community radio" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
-        <link rel="icon" href="/favicon.ico" />
       </Head>
       <main>
         <ContentSection heading="Putting the Podcast in Community Radio" tag="h1" centered readingWidth>
