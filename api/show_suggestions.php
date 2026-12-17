@@ -31,6 +31,18 @@ try {
             http_response_code(record_tag_search($db, $hash, $tag, $input['submission'] ?? null));
             exit;
         }
+        if ($action === 'tag') {
+            $tag = filter_var($input['tagId'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+            http_response_code(record_tag_click($db, $hash, $tag));
+            exit;
+        }
+        if ($action === 'listen') {
+            $range = ['options' => ['min_range' => 1, 'max_range' => 4294967295]];
+            $episode = filter_var($input['episodeId'] ?? null, FILTER_VALIDATE_INT, $range);
+            $seconds = filter_var($input['seconds'] ?? null, FILTER_VALIDATE_INT, $range);
+            http_response_code(record_episode_listen($db, $hash, $episode, $input['sessionId'] ?? null, $seconds));
+            exit;
+        }
         if (!$id || !in_array($action, ['view', 'station', 'subscribe'], true)) {
             http_response_code(400);
             exit;

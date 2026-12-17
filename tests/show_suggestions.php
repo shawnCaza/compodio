@@ -28,6 +28,9 @@ foreach ([[6, 12, 0], [2, 12, 0], [2, 9, 3], [0, 0, 4]] as [$audience, $tagged, 
 }
 check(count(select_suggestions(candidates(2, 2, 5), [], [], false)) === 5, 'Exhausted catalog');
 check(count(select_suggestions(candidates(2, 2, 5), [], [], true)) === 2, 'Curated cold start');
+check(listen_interest_weight(1, 1) > TAG_CLICK_WEIGHT, 'Listening has the strongest starting weight');
+check(listen_interest_weight(1, 600) > listen_interest_weight(1, 60), 'More listening raises the weight');
+check(listen_interest_weight(2, 600) > listen_interest_weight(1, 600), 'Listening to more episodes raises the weight');
 
 mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
 $db = db_connect();
@@ -49,7 +52,10 @@ try {
     foreach ([1,2,3] as $id) {
         foreach ([10,11] as $tag) $tagRows[] = ['show_id' => $id, 'tag_id' => $tag];
     }
-    check(theme_scores($history, $tagRows)[10]['points'] === 1.5, 'Three distinct jazz shows build a theme');
+    $tagRows[] = ['show_id' => 3, 'tag_id' => 12];
+    $shared = theme_scores($history, $tagRows);
+    check(abs($shared[10]['points'] - (7 + 1 / 3)) < 0.001, 'Three distinct jazz shows build a theme');
+    check($shared[10]['points'] > 10 * $shared[12]['points'], 'Shared tags outweigh incidental tags');
     $history[8] = ['weight' => 2, 'recent' => ''];
     check(count(audience_seeds($history, 1)) === 5 && isset(audience_seeds($history, 1)[1]), 'Always include current show');
 
@@ -58,6 +64,17 @@ try {
     $action = 'view';
     $days = 0;
     $tag = $db->query('SELECT id FROM all_tags LIMIT 1')->fetch_assoc()['id'];
+    check(record_tag_click($db, '', $tag) === 202, 'An anonymous click cannot build history');
+    check(record_tag_click($db, $hash, $tag) === 204, 'Store a click for a known tag');
+    record_tag_click($db, $hash, $tag);
+    $clicked = [];
+    add_tag_click_interests($db, $hash, $clicked);
+    check($clicked[$tag]['points'] === 24 && $clicked[$tag]['points'] > 3 * $shared[10]['points'],
+        'An explicit click outweighs shared views and repeated clicks refresh the same signal');
+    $db->query("UPDATE tag_clicks SET last_seen = UTC_TIMESTAMP(6) - INTERVAL 365 DAY WHERE browser_hash = UNHEX('$hash')");
+    $clicked = [];
+    add_tag_click_interests($db, $hash, $clicked);
+    check(!$clicked, 'Tag clicks expire');
     $submission = bin2hex(random_bytes(16));
     check(record_tag_search($db, '', $tag, $submission) === 202, 'Search waits for a cookie');
     record_tag_search($db, $hash, $tag, $submission);
@@ -93,6 +110,7 @@ try {
     $episode = $db->prepare("INSERT INTO episodes (show_id, ep_date) VALUES (?, ?)");
     $tagShow = $db->prepare("INSERT INTO show_tags (show_id, tag_id) VALUES (?, ?)");
     $fixtures = [];
+    $episodeIds = [];
     foreach ([0, -90, -91, 1] as $offset) {
         $name = "suggestion-$fixture-$offset";
         $create->bind_param('ss', $name, $name);
@@ -102,6 +120,7 @@ try {
         $date = $today->modify("$offset days")->format('Y-m-d');
         $episode->bind_param('is', $id, $date);
         $episode->execute();
+        $episodeIds[$offset] = $db->insert_id;
         $tagShow->bind_param('ii', $id, $seed);
         $tagShow->execute();
     }
@@ -111,6 +130,55 @@ try {
     foreach ([0, -91, 1] as $offset) {
         check(!in_array($fixtures[$offset], $selected), 'Exclude current, stale and future shows');
     }
+
+    $session = bin2hex(random_bytes(16));
+    check(record_episode_listen($db, $hash, $episodeIds[0], $session, 30) === 204, 'Store a listening checkpoint');
+    record_episode_listen($db, $hash, $episodeIds[0], $session, 90);
+    record_episode_listen($db, $hash, $episodeIds[0], $session, 30);
+    record_episode_listen($db, $hash, $episodeIds[0], bin2hex(random_bytes(16)), 30);
+    $history = browser_interests($db, $hash);
+    check($history[$fixtures[0]]['weight'] === listen_interest_weight(1, 120),
+        'Late checkpoints do not inflate listening time and separate sessions add together');
+    $db->query("UPDATE episode_listens SET last_seen = UTC_TIMESTAMP(6) - INTERVAL 365 DAY
+        WHERE browser_hash = UNHEX('$hash') AND session_id = UNHEX('$session')");
+    $history = browser_interests($db, $hash);
+    check($history[$fixtures[0]]['weight'] === listen_interest_weight(1, 30), 'Listening expires per session');
+
+    // Equal subscriber counts, but the first group listened longer to the same seed show.
+    $action = 'subscribe';
+    $browser = $hash;
+    $show = $seed + 12;
+    $insert->execute();
+    for ($i = 0; $i < 6; $i++) {
+        $browser = bin2hex(random_bytes(32));
+        if ($i !== 0) {
+            $show = $fixtures[0];
+            $insert->execute();
+        }
+        record_episode_listen($db, $browser, $episodeIds[0], bin2hex(random_bytes(16)), $i < 3 ? 3600 : 30);
+        $show = $i < 3 ? $seed + 10 : $seed + 11;
+        $insert->execute();
+        if ($i < 2) {
+            $show = $seed + 12;
+            $insert->execute();
+        }
+    }
+    $days = 365;
+    $show = $seed + 12;
+    $browser = bin2hex(random_bytes(32));
+    $insert->execute();
+    record_episode_listen($db, $browser, $episodeIds[0], bin2hex(random_bytes(16)), 3600);
+    $showInterest = [$fixtures[0] => $history[$fixtures[0]]];
+    $scores = audience_scores($db, $showInterest, $hash);
+    check(isset($scores[$seed + 10], $scores[$seed + 11]), 'Peer subscriptions and listens contribute without page views');
+    check(!isset($scores[$seed + 12]), 'Three active subscribers are required, excluding the current browser');
+    check($scores[$seed + 10]['points'] > $scores[$seed + 11]['points'], 'Longer listening on the seed gives peer subscriptions more weight');
+
+    record_episode_listen($db, $hash, $episodeIds[0], bin2hex(random_bytes(16)), 3600);
+    $history = browser_interests($db, $hash);
+    $longerScores = audience_scores($db, [$fixtures[0] => $history[$fixtures[0]]], $hash);
+    check($longerScores[$seed + 10]['points'] > $scores[$seed + 10]['points'],
+        'Listening longer to the seed raises the weight of its peer subscriptions');
     echo "Ranking, history, expiry, audience and catalog checks passed.\n";
 } finally {
     $db->rollback();

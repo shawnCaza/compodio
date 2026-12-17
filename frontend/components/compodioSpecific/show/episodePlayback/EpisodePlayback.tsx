@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState } f
 import type { ReactNode } from 'react';
 import { IoCloseSharp } from 'react-icons/io5';
 import type { ShowEpisode } from '../../../../hooks/queries/showEpisodes';
+import { interactionId, recordListen } from '../../../../functions/showInteractions';
 import { usePlaybackProgressStore } from '../../../../stores/playbackProgressStore';
 import EpDate from '../epDate/EpDate';
 import FavouriteButton from '../favourites/FavouriteButton';
@@ -13,6 +14,33 @@ type PlayEpisode = (episode: PlaybackEpisode, restart?: boolean) => void;
 const EpisodePlaybackContext = createContext<PlayEpisode>(() => {});
 const checkpointInterval = 30_000;
 
+type PlaybackSession = {
+  id: string;
+  hasPlayed: boolean;
+  checkpoint: number;
+  listenId?: string;
+  listened: number;
+  reported: number;
+  sample?: { time: number; position: number; rate: number };
+};
+
+function playbackSample(audio: HTMLAudioElement) {
+  return { time: performance.now(), position: audio.currentTime, rate: audio.playbackRate };
+}
+
+function sampleListening(session: PlaybackSession, audio: HTMLAudioElement) {
+  const previous = session.sample;
+  if (!previous || audio.seeking) return;
+  const current = playbackSample(audio);
+  session.sample = current;
+  const elapsed = (current.time - previous.time) / 1000;
+  const progress = (current.position - previous.position) / previous.rate;
+  // Count wall time backed by playback progress. Buffering and jumps add no listening time.
+  if (previous.rate > 0 && progress > 0 && progress <= elapsed + 0.5) {
+    session.listened += Math.min(elapsed, progress);
+  }
+}
+
 function recordingDuration(audio: HTMLAudioElement) {
   return Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : null;
 }
@@ -23,10 +51,23 @@ export function useEpisodePlayback() {
 
 export function EpisodePlayback({ children }: { children: ReactNode }) {
   const audioRef = useRef<HTMLAudioElement>(null);
-  const tracking = useRef<{ id: string; hasPlayed: boolean; checkpoint: number } | null>(null);
+  const tracking = useRef<PlaybackSession | null>(null);
   const playRequest = useRef(0);
   const [episode, setEpisode] = useState<PlaybackEpisode | null>(null);
   const [playbackFailed, setPlaybackFailed] = useState(false);
+
+  const reportListening = useCallback((stop = false) => {
+    const session = tracking.current;
+    const audio = audioRef.current;
+    if (!session || !audio) return;
+    sampleListening(session, audio);
+    if (stop) session.sample = undefined;
+    const seconds = Math.floor(session.listened);
+    if (seconds <= session.reported) return;
+    session.listenId ??= interactionId();
+    session.reported = seconds;
+    recordListen(session.id, session.listenId, seconds);
+  }, []);
 
   const savePosition = useCallback((heard = false) => {
     const session = tracking.current;
@@ -44,9 +85,12 @@ export function EpisodePlayback({ children }: { children: ReactNode }) {
   useEffect(() => {
     const { hydrate, syncFromStorage } = usePlaybackProgressStore.getState();
     hydrate();
-    const onPageHide = () => savePosition();
+    const onPageHide = () => {
+      reportListening();
+      savePosition();
+    };
     const onVisibilityChange = () => {
-      if (document.visibilityState === 'hidden') savePosition();
+      if (document.visibilityState === 'hidden') onPageHide();
     };
     window.addEventListener('storage', syncFromStorage);
     window.addEventListener('pagehide', onPageHide);
@@ -56,7 +100,7 @@ export function EpisodePlayback({ children }: { children: ReactNode }) {
       window.removeEventListener('pagehide', onPageHide);
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
-  }, [savePosition]);
+  }, [reportListening, savePosition]);
 
   function playEpisode(nextEpisode: PlaybackEpisode, restart = false) {
     const audio = audioRef.current;
@@ -69,8 +113,9 @@ export function EpisodePlayback({ children }: { children: ReactNode }) {
     setPlaybackFailed(false);
 
     if (changed || reload) {
+      reportListening(true);
       savePosition();
-      tracking.current = { id: nextEpisode.id, hasPlayed: false, checkpoint: performance.now() };
+      tracking.current = { id: nextEpisode.id, hasPlayed: false, checkpoint: performance.now(), listened: 0, reported: 0 };
       if (changed) audio.src = nextEpisode.audioUrl;
       else audio.load();
 
@@ -82,6 +127,7 @@ export function EpisodePlayback({ children }: { children: ReactNode }) {
         audio.currentTime = saved.position;
       }
     } else if (restart || audio.ended) {
+      reportListening(true);
       audio.currentTime = 0;
     }
 
@@ -93,6 +139,7 @@ export function EpisodePlayback({ children }: { children: ReactNode }) {
   }
 
   function closePlayer() {
+    reportListening(true);
     savePosition();
     tracking.current = null;
     playRequest.current++;
@@ -131,25 +178,47 @@ export function EpisodePlayback({ children }: { children: ReactNode }) {
               if (session && duration !== null) usePlaybackProgressStore.getState().save(session.id, { duration });
             }}
             onError={() => {
+              reportListening(true);
               if (tracking.current) setPlaybackFailed(true);
             }}
-            onPlaying={() => {
+            onPlaying={event => {
               const session = tracking.current;
-              if (session && !session.hasPlayed) {
-                session.hasPlayed = true;
-                session.checkpoint = performance.now();
+              if (session) {
+                session.sample = playbackSample(event.currentTarget);
+                if (!session.hasPlayed) {
+                  session.hasPlayed = true;
+                  session.checkpoint = performance.now();
+                }
               }
               setPlaybackFailed(false);
             }}
             onTimeUpdate={event => {
               const session = tracking.current;
-              if (session && !event.currentTarget.paused
-                && performance.now() - session.checkpoint >= checkpointInterval) savePosition();
+              if (!session || event.currentTarget.paused) return;
+              sampleListening(session, event.currentTarget);
+              if (session.listened - session.reported >= checkpointInterval / 1000) reportListening();
+              if (performance.now() - session.checkpoint >= checkpointInterval) savePosition();
             }}
-            onPause={() => savePosition()}
-            onSeeked={() => savePosition()}
+            onWaiting={() => reportListening(true)}
+            onPause={() => {
+              reportListening(true);
+              savePosition();
+            }}
+            onSeeking={() => {
+              if (tracking.current) tracking.current.sample = undefined;
+            }}
+            onSeeked={event => {
+              const audio = event.currentTarget;
+              if (tracking.current && !audio.paused && audio.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) {
+                tracking.current.sample = playbackSample(audio);
+              }
+              savePosition();
+            }}
             onEnded={event => {
-              if (event.currentTarget.ended) savePosition(true);
+              if (event.currentTarget.ended) {
+                reportListening(true);
+                savePosition(true);
+              }
             }}
           />
           <button type="button" onClick={closePlayer} aria-label="Close episode player">

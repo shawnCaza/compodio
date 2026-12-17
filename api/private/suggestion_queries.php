@@ -4,6 +4,7 @@ require_once __DIR__ . '/show_cards.php';
 require_once __DIR__ . '/suggestion_ranking.php';
 
 require_once __DIR__ . '/search_interests.php';
+require_once __DIR__ . '/engagement_interests.php';
 
 const ACTIVE_INTERACTION = 'last_seen > UTC_TIMESTAMP(6) - INTERVAL 365 DAY';
 
@@ -14,7 +15,9 @@ function browser_interests($db, $hash)
         FROM show_interactions WHERE browser_hash = UNHEX(?) AND " . ACTIVE_INTERACTION . ' GROUP BY show_id');
     $stmt->bind_param('s', $hash);
     $stmt->execute();
-    return array_column($stmt->get_result()->fetch_all(MYSQLI_ASSOC), null, 'show_id');
+    $history = array_column($stmt->get_result()->fetch_all(MYSQLI_ASSOC), null, 'show_id');
+    add_listen_interests($db, $hash, $history);
+    return $history;
 }
 
 function audience_scores($db, $seeds, $hash)
@@ -22,16 +25,41 @@ function audience_scores($db, $seeds, $hash)
     if (!$seeds) return [];
     $seedIds = implode(',', array_map('intval', array_keys($seeds)));
     $active = ACTIVE_INTERACTION;
-    $stmt = $db->prepare("WITH viewers AS (
-        SELECT show_id, browser_hash, COUNT(*) OVER (PARTITION BY show_id) AS total
-        FROM show_interactions WHERE show_id IN ($seedIds) AND action_type = 'view'
+    // A browser can qualify through a view, subscription, or listen. Only listening time
+    // increases its share of the subscription vote, with diminishing returns.
+    $stmt = $db->prepare("WITH seed_actions AS (
+        SELECT show_id, browser_hash, action_type
+        FROM show_interactions WHERE show_id IN ($seedIds) AND action_type IN ('view', 'subscribe')
           AND $active AND browser_hash <> UNHEX(?)
+    ), viewers AS (
+        SELECT show_id, browser_hash, COUNT(*) OVER (PARTITION BY show_id) AS total
+        FROM seed_actions WHERE action_type = 'view'
+    ), seed_listens AS (
+        SELECT COALESCE(s.canonical_show_id, s.id) AS show_id, l.browser_hash, l.listened_seconds AS seconds
+        FROM shows s JOIN episodes e ON e.show_id = s.id JOIN episode_listens l ON l.episode_id = e.id
+        WHERE COALESCE(s.canonical_show_id, s.id) IN ($seedIds)
+          AND l.$active AND l.browser_hash <> UNHEX(?)
+    ), peer_activity AS (
+        SELECT show_id, browser_hash, 0 AS seconds FROM seed_actions
+        UNION ALL
+        SELECT show_id, browser_hash, seconds FROM seed_listens
+    ), peer_weights AS (
+        SELECT show_id, browser_hash, 1 + LOG2(1 + SUM(seconds) / 60) AS weight
+        FROM peer_activity GROUP BY show_id, browser_hash
+    ), subscription_peers AS (
+        SELECT show_id, browser_hash, weight, SUM(weight) OVER (PARTITION BY show_id) AS total
+        FROM peer_weights
     )
     SELECT v.show_id AS seed, i.show_id, COUNT(*) / MAX(v.total) AS proportion
     FROM viewers v JOIN show_interactions i ON i.browser_hash = v.browser_hash
     WHERE i.show_id <> v.show_id AND i.action_type = 'view' AND i.$active
-    GROUP BY v.show_id, i.show_id HAVING COUNT(*) >= 3");
-    $stmt->bind_param('s', $hash);
+    GROUP BY v.show_id, i.show_id HAVING COUNT(*) >= 3
+    UNION ALL
+    SELECT p.show_id AS seed, i.show_id, 2 * SUM(p.weight) / MAX(p.total) AS proportion
+    FROM subscription_peers p JOIN show_interactions i ON i.browser_hash = p.browser_hash
+    WHERE i.show_id <> p.show_id AND i.action_type = 'subscribe' AND i.$active
+    GROUP BY p.show_id, i.show_id HAVING COUNT(*) >= 3");
+    $stmt->bind_param('ss', $hash, $hash);
     $stmt->execute();
     $scores = [];
     foreach ($stmt->get_result() as $row) {
@@ -57,7 +85,10 @@ function suggested_cards($db, $hash, $current)
         $themes = theme_scores($history, $tags);
     }
     $audience = audience_scores($db, audience_seeds($history, $current), $hash);
-    if ($hash) add_search_interests($db, $hash, $themes, $audience);
+    if ($hash) {
+        add_search_interests($db, $hash, $themes, $audience);
+        add_tag_click_interests($db, $hash, $themes);
+    }
     $today = new DateTimeImmutable('today', new DateTimeZone('America/Toronto'));
     $start = $today->modify('-90 days')->format('Y-m-d');
     $end = $today->modify('+1 day')->format('Y-m-d');

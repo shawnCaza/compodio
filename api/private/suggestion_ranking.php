@@ -1,5 +1,7 @@
 <?php
 
+const TAG_CLICK_WEIGHT = 24;
+
 function audience_seeds($interests, $current)
 {
     uasort($interests, static function ($a, $b) {
@@ -30,6 +32,11 @@ function sorted_suggestion_ids($scores)
     return array_keys($scores);
 }
 
+function listen_interest_weight(int $episodes, int $seconds): float
+{
+    return 30 + min(4, $episodes - 1) + 4 * log(1 + $seconds / 60, 2);
+}
+
 function theme_scores($interests, $tagRows)
 {
     $byShow = [];
@@ -37,10 +44,14 @@ function theme_scores($interests, $tagRows)
         $byShow[$row['show_id']][] = $row['tag_id'];
     }
     $themes = [];
+    $support = [];
     foreach ($byShow as $id => $tags) {
         $points = $interests[$id]['weight'] / count($tags);
         foreach ($tags as $tag) {
-            add_suggestion_score($themes, $tag, $points, $interests[$id]['recent']);
+            // A shared tag gains extra weight for each additional distinct show.
+            $bonus = isset($support[$tag]) ? 3 : 0;
+            $support[$tag] = true;
+            add_suggestion_score($themes, $tag, $points + $bonus, $interests[$id]['recent']);
         }
     }
     return $themes;
