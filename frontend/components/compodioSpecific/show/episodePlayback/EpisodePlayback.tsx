@@ -10,6 +10,7 @@ import styles from './EpisodePlayback.module.scss';
 
 type PlaybackEpisode = ShowEpisode & { showId: string; showName: string };
 type PlayEpisode = (episode: PlaybackEpisode, restart?: boolean) => void;
+type PlaybackStatus = 'loading' | 'started' | 'failed';
 
 const EpisodePlaybackContext = createContext<PlayEpisode>(() => {});
 const checkpointInterval = 30_000;
@@ -54,7 +55,12 @@ export function EpisodePlayback({ children }: { children: ReactNode }) {
   const tracking = useRef<PlaybackSession | null>(null);
   const playRequest = useRef(0);
   const [episode, setEpisode] = useState<PlaybackEpisode | null>(null);
-  const [playbackFailed, setPlaybackFailed] = useState(false);
+  const [playbackStatus, setPlaybackStatus] = useState<PlaybackStatus>('loading');
+  const statusMessage = episode && {
+    loading: 'Loading episode…',
+    started: '',
+    failed: 'This recording couldn’t play here.',
+  }[playbackStatus];
 
   const reportListening = useCallback((stop = false) => {
     const session = tracking.current;
@@ -108,9 +114,9 @@ export function EpisodePlayback({ children }: { children: ReactNode }) {
 
     const request = ++playRequest.current;
     const changed = tracking.current?.id !== nextEpisode.id || audio.getAttribute('src') !== nextEpisode.audioUrl;
-    const reload = playbackFailed || !!audio.error;
+    const reload = playbackStatus === 'failed' || !!audio.error;
     setEpisode(nextEpisode);
-    setPlaybackFailed(false);
+    if (changed || reload) setPlaybackStatus('loading');
 
     if (changed || reload) {
       reportListening(true);
@@ -131,11 +137,14 @@ export function EpisodePlayback({ children }: { children: ReactNode }) {
       audio.currentTime = 0;
     }
 
-    audio.play().catch(error => {
-      if (error.name !== 'AbortError' && playRequest.current === request) {
-        setPlaybackFailed(true);
-      }
-    });
+    audio.play().then(
+      () => {
+        if (playRequest.current === request && !audio.error) setPlaybackStatus('started');
+      },
+      () => {
+        if (playRequest.current === request) setPlaybackStatus('failed');
+      },
+    );
   }
 
   function closePlayer() {
@@ -150,12 +159,13 @@ export function EpisodePlayback({ children }: { children: ReactNode }) {
       audio.load();
     }
     setEpisode(null);
-    setPlaybackFailed(false);
+    setPlaybackStatus('loading');
   }
 
   return (
     <EpisodePlaybackContext.Provider value={playEpisode}>
       {children}
+      <div className="screen-reader-text" role="status">{statusMessage}</div>
       <footer className={styles.player} hidden={!episode} aria-label="Episode player">
         <div className={styles.controls}>
           {episode &&
@@ -170,6 +180,7 @@ export function EpisodePlayback({ children }: { children: ReactNode }) {
           <audio
             ref={audioRef}
             aria-labelledby={episode ? 'playing-show-name playing-episode-date' : undefined}
+            hidden={playbackStatus !== 'started'}
             controls
             preload="none"
             onLoadedMetadata={event => {
@@ -179,7 +190,7 @@ export function EpisodePlayback({ children }: { children: ReactNode }) {
             }}
             onError={() => {
               reportListening(true);
-              if (tracking.current) setPlaybackFailed(true);
+              if (tracking.current && audioRef.current?.error) setPlaybackStatus('failed');
             }}
             onPlaying={event => {
               const session = tracking.current;
@@ -190,7 +201,6 @@ export function EpisodePlayback({ children }: { children: ReactNode }) {
                   session.checkpoint = performance.now();
                 }
               }
-              setPlaybackFailed(false);
             }}
             onTimeUpdate={event => {
               const session = tracking.current;
@@ -221,15 +231,15 @@ export function EpisodePlayback({ children }: { children: ReactNode }) {
               }
             }}
           />
+          {episode && statusMessage &&
+            <div className={styles.status}>
+              <p aria-hidden="true">{statusMessage}</p>
+              {playbackStatus === 'failed' && <button type="button" onClick={() => playEpisode(episode)}>Retry</button>}
+            </div>
+          }
           <button type="button" onClick={closePlayer} aria-label="Close episode player">
             <IoCloseSharp aria-hidden="true" />
           </button>
-          {episode && playbackFailed &&
-            <div className={styles.error}>
-              <p role="status">This recording couldn’t play here.</p>
-              <button type="button" onClick={() => playEpisode(episode)}>Retry</button>
-            </div>
-          }
         </div>
       </footer>
     </EpisodePlaybackContext.Provider>
