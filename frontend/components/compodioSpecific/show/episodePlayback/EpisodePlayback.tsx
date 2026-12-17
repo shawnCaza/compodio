@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState } f
 import type { ReactNode } from 'react';
 import { IoCloseSharp } from 'react-icons/io5';
 import type { ShowEpisode } from '../../../../hooks/queries/showEpisodes';
+import { trackPlaybackEvent } from '../../../../functions/googleAnalytics';
 import { interactionId, recordListen } from '../../../../functions/showInteractions';
 import { usePlaybackProgressStore } from '../../../../stores/playbackProgressStore';
 import EpDate from '../epDate/EpDate';
@@ -17,6 +18,7 @@ const checkpointInterval = 30_000;
 
 type PlaybackSession = {
   id: string;
+  showId: string;
   hasPlayed: boolean;
   checkpoint: number;
   listenId?: string;
@@ -81,10 +83,22 @@ export function EpisodePlayback({ children }: { children: ReactNode }) {
     if (!audio || !session?.hasPlayed || audio.error || audio.seeking || (audio.ended && !heard)) return;
 
     session.checkpoint = performance.now();
-    usePlaybackProgressStore.getState().save(session.id, {
-      position: audio.currentTime,
+    const { episodes, save } = usePlaybackProgressStore.getState();
+    const previous = episodes[session.id];
+    const position = audio.currentTime;
+    save(session.id, {
+      position,
       duration: recordingDuration(audio),
       heard,
+    });
+    const progress = usePlaybackProgressStore.getState().episodes[session.id];
+    if (progress.position === (previous?.position ?? 0) && progress.heard === (previous?.heard ?? false)) return;
+
+    trackPlaybackEvent('continued_listening', {
+      show_id: session.showId,
+      episode_id: session.id,
+      position_seconds: position,
+      completed: progress.heard ? 1 : 0,
     });
   }, []);
 
@@ -121,7 +135,14 @@ export function EpisodePlayback({ children }: { children: ReactNode }) {
     if (changed || reload) {
       reportListening(true);
       savePosition();
-      tracking.current = { id: nextEpisode.id, hasPlayed: false, checkpoint: performance.now(), listened: 0, reported: 0 };
+      tracking.current = {
+        id: nextEpisode.id,
+        showId: nextEpisode.showId,
+        hasPlayed: false,
+        checkpoint: performance.now(),
+        listened: 0,
+        reported: 0,
+      };
       if (changed) audio.src = nextEpisode.audioUrl;
       else audio.load();
 
@@ -199,6 +220,7 @@ export function EpisodePlayback({ children }: { children: ReactNode }) {
                 if (!session.hasPlayed) {
                   session.hasPlayed = true;
                   session.checkpoint = performance.now();
+                  trackPlaybackEvent('listen', { show_id: session.showId, episode_id: session.id });
                 }
               }
             }}
