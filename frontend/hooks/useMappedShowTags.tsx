@@ -1,5 +1,6 @@
-import { Tag, TagMap } from "./queries/tags"
+import { Tag } from "./queries/tags"
 import { useTagsQuery } from "./queries/tags"
+import { tagHref } from "../functions/tagUrls"
 
 
 export function useMappedShowTags( showTagIds: Array<number>, maxTags:number|null=null) {
@@ -19,15 +20,16 @@ export function useMappedShowTags( showTagIds: Array<number>, maxTags:number|nul
 
         showTags.sort((a:Tag, b:Tag) => a.freq - b.freq);
         
-        if(!maxTags || maxTags >= showTags.length){
-            return showTags;
-        } else { 
+        let visibleTags = showTags;
+        if(maxTags && maxTags < showTags.length){
             const leastFrequentTags = showTags.slice(0, maxTags-1)
             
             const mostCommonTag = showTags[showTags.length-1]
             
-            return [...leastFrequentTags, mostCommonTag];
+            visibleTags = [...leastFrequentTags, mostCommonTag];
         }
+
+        return visibleTags.map(tag => ({ ...tag, href: tagHref(allTags, tag) }));
     } else {
         return [];
     }

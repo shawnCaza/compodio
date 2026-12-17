@@ -31,7 +31,10 @@ export const getTags = async () => {
     return response;
   };
   
-  export function useTagsQuery() {
-    const { data } = useQuery<TagMap>( "tags");
-    return data;
-  }
+export function useTagCatalog() {
+  return useQuery<TagMap>('tags');
+}
+
+export function useTagsQuery() {
+  return useTagCatalog().data;
+}
