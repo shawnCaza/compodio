@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo
 import scrapy
 
 from radio_scrape.radio_scrape.description_format import format_description
+from radio_scrape.radio_scrape.episode_rotation import episode_requests, invalid_archive
 from radio_scrape.radio_scrape.items import EpisodeItem, ShowItem
 from radio_scrape.radio_scrape.pipeline_definitions import episode_pipelines, show_pipelines
 from radio_scrape.radio_scrape.scraper_MySQL import MySQL
@@ -73,7 +74,7 @@ def show_description(response):
 def archive_recordings(response):
     seen_dates = set()
     for row in response.css("article.cfro-episode"):
-        title = row.css(".cfro-episode__title::text").get(default="")
+        title = row.css(".cfro-episode__title").xpath("normalize-space(.)").get(default="")
         if "rebroadcast" in title.casefold():
             continue
         href = row.css('audio source[type="audio/mpeg"]::attr(src)').get()
@@ -98,7 +99,7 @@ def archive_recordings(response):
         ep_date = local_time.replace(tzinfo=None)
         if ep_date not in seen_dates:
             seen_dates.add(ep_date)
-            yield ep_date, href
+            yield ep_date, href, title
 
 
 class CfroShowsSpider(scrapy.Spider):
@@ -167,18 +168,23 @@ class CfroEpisodesSpider(scrapy.Spider):
         recorded = defaultdict(set)
         for episode in db.get_episode_dates_by_source(SOURCE):
             recorded[episode["show_id"]].add(episode["ep_date"])
+        candidates = []
         for show in db.get_shows_by_source(SOURCE):
             url = show_url(show["internal_link"] or "")
             if url and show_key(show["showName"]) not in self.excluded:
-                yield scrapy.Request(url, self.parse, cb_kwargs={
+                request = scrapy.Request(url, self.parse, cb_kwargs={
                     "show_id": show["id"], "recorded_dates": recorded[show["id"]],
                 })
+                candidates.append((show["id"], request))
+        yield from episode_requests(self, SOURCE, candidates)
 
     def parse(self, response, show_id, recorded_dates):
         title = response.css("h1.cfro-show-header__title::text").get(default="").strip()
         if not title or show_key(title) in self.excluded or is_syndicated(response):
+            if not title:
+                invalid_archive(response)
             return
-        for ep_date, audio_url in archive_recordings(response):
+        for ep_date, audio_url, source_title in archive_recordings(response):
             if ep_date in recorded_dates:
                 continue
             yield scrapy.Request(
@@ -186,10 +192,10 @@ class CfroEpisodesSpider(scrapy.Spider):
                 headers={"Range": "bytes=0-1", "Accept-Encoding": "identity"},
                 meta={"download_maxsize": 65536, "dont_redirect": True},
                 callback=self.parse_audio,
-                cb_kwargs={"show_id": show_id, "ep_date": ep_date},
+                cb_kwargs={"show_id": show_id, "ep_date": ep_date, "source_title": source_title},
             )
 
-    def parse_audio(self, response, show_id, ep_date):
+    def parse_audio(self, response, show_id, ep_date, source_title):
         content_type = response.headers.get(b"Content-Type", b"").split(b";", 1)[0].strip().lower()
         size = CONTENT_RANGE.fullmatch(response.headers.get(b"Content-Range", b""))
         if response.status != 206 or content_type != b"audio/mpeg" or len(response.body) != 2 or not size:
@@ -197,4 +203,5 @@ class CfroEpisodesSpider(scrapy.Spider):
             return
         file_size = int(size[1])
         if 2 <= file_size <= 2_147_483_647:
-            yield EpisodeItem(show_id=show_id, ep_date=ep_date, mp3=response.url, file_size=file_size)
+            yield EpisodeItem(show_id=show_id, ep_date=ep_date, mp3=response.url,
+                              file_size=file_size, source_title=source_title)

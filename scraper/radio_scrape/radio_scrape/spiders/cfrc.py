@@ -9,6 +9,7 @@ import scrapy
 
 from radio_scrape.radio_scrape.archive_audio import mp3_range_request, mp3_range_size
 from radio_scrape.radio_scrape.description_format import format_description
+from radio_scrape.radio_scrape.episode_rotation import episode_requests, invalid_archive
 from radio_scrape.radio_scrape.items import EpisodeItem, ShowItem
 from radio_scrape.radio_scrape.pipeline_definitions import episode_pipelines, show_pipelines
 from radio_scrape.radio_scrape.scraper_MySQL import MySQL
@@ -206,16 +207,21 @@ class CfrcEpisodesSpider(scrapy.Spider):
         known = defaultdict(set)
         for row in db.get_episode_dates_by_source(SOURCE):
             known[row["show_id"]].add(row["ep_date"])
+        candidates = []
         for show in db.get_shows_by_source(SOURCE):
             url = show_url(show["internal_link"] or "")
             if url and show_key(show["showName"]) not in self.excluded:
-                yield scrapy.Request(url, self.parse, cb_kwargs={
+                request = scrapy.Request(url, self.parse, cb_kwargs={
                     "show_id": show["id"], "known_dates": known[show["id"]],
                 })
+                candidates.append((show["id"], request))
+        yield from episode_requests(self, SOURCE, candidates)
 
     def parse(self, response, show_id, known_dates):
         title = local_title(response)
         if not title or show_key(title) in self.excluded:
+            if not title:
+                invalid_archive(response)
             return
         for ep_date, url in archive_recordings(response, self.now):
             if ep_date not in known_dates:

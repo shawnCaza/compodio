@@ -1,6 +1,7 @@
 <?php
 
 require_once(__DIR__ . '/rolling_archive.php');
+require_once(__DIR__ . '/episode_dates.php');
 
 function get_all_shows($now = null)
 {
@@ -9,9 +10,11 @@ function get_all_shows($now = null)
     $expired = [];
     foreach (array_keys(ROLLING_ARCHIVE_SECONDS) as $source) {
         $cutoff = rolling_archive_cutoff($source, $now);
-        $expired[] = "(shows.source = '{$source}' AND eps.newestEpDate <= '{$cutoff}')";
+        $expired[] = "(shows.source = '{$source}' AND eps.ep_date <= '{$cutoff}')";
     }
     $expired = implode(' OR ', $expired);
+    $latest = latest_episode_id_sql('shows.id');
+    $freshness = episode_freshness_sql('eps');
     $sql = "
         SELECT 
         `shows`.`desc`,
@@ -28,7 +31,8 @@ function get_all_shows($now = null)
         `show_images`.`sizes`,
         CASE WHEN {$expired}
             THEN NULL ELSE eps.mp3 END AS mp3,
-        `eps`.`newestEpDate`, 
+        eps.ep_date AS newestEpDate,
+        DATE_FORMAT(eps.published_at, '%Y-%m-%dT%H:%i:%sZ') AS newestPublishedAt,
         `show_tags`.`tagIds`,
         `ext_feed_links`.`extFeeds`
 
@@ -52,19 +56,10 @@ function get_all_shows($now = null)
 
 
         /* Join most recent episode */
-        INNER JOIN (
-            SELECT `episodes`.`show_id`, mp3, ep_date newestEpDate
-            FROM `episodes` 
-            RIGHT JOIN (
-                SELECT show_id, MAX(ep_date) max_ep_date
-                FROM episodes
-                GROUP BY show_id
-            ) newest on `newest`.`show_id` = `episodes`.`show_id` and `newest`.`max_ep_date` = `episodes`.`ep_date`
-        ) eps 
-        ON `shows`.`id` = `eps`.`show_id`
+        INNER JOIN episodes eps ON eps.id = {$latest}
 
         WHERE shows.canonical_show_id IS NULL
-        ORDER BY newestEpDate DESC
+        ORDER BY {$freshness} DESC, shows.id DESC
     ;";
     $result = mysqli_query($db, $sql);
     confirm_result_set($result);

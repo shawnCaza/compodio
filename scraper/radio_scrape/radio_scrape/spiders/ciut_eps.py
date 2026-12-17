@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 import requests
 from urllib.parse import urlparse, parse_qs, unquote
 
+from radio_scrape.radio_scrape.episode_rotation import episode_requests
 from radio_scrape.radio_scrape.items import EpisodeItem
 from radio_scrape.radio_scrape.pipeline_definitions import episode_pipelines
 from radio_scrape.radio_scrape.scraper_MySQL import MySQL
@@ -25,8 +26,14 @@ class CiutEps(scrapy.Spider):
         for ep in newest_eps
     }
 
-    start_urls = [show["internal_link"] for show in show_results]
     allowed_domains = ["ciut.fm", "podbean.com"]
+
+    def start_requests(self):
+        candidates = (
+            (show["id"], scrapy.Request(show["internal_link"], dont_filter=True))
+            for show in self.show_results if show["internal_link"]
+        )
+        yield from episode_requests(self, "ciut", candidates)
 
     def parse(self, response):
 
@@ -136,18 +143,18 @@ class CiutEps(scrapy.Spider):
             current_episode["mp3"] = ep.xpath("enclosure/@url").get()
             current_episode["file_size"] = ep.xpath("enclosure/@length").get()
 
-            # TODO: add title and description columns in DB so we can store this info
-            # current_episode['title'] = ep.xpath("title/text()").get()
-            # current_episode['description'] = ep.xpath("description/text()").get()
+            current_episode["source_title"] = ep.xpath("normalize-space(title)").get()
+            try:
+                published = datetime.strptime(
+                    ep.xpath("pubDate/text()").get(default=""), "%a, %d %b %Y %H:%M:%S %z"
+                ).astimezone(timezone.utc).replace(tzinfo=None)
+            except ValueError:
+                self.logger.warning("Missing or invalid Podbean publication date for %s", current_episode["mp3"])
+                continue
 
-            # timzone naive datetime object to match DB
-            current_episode["ep_date"] = (
-                datetime.strptime(
-                    ep.xpath("pubDate/text()").get(), "%a, %d %b %Y %H:%M:%S %z"
-                )
-                .astimezone(timezone.utc)
-                .replace(tzinfo=None)
-            )
+            # Keep the existing UTC date key for rows already ingested by this spider.
+            current_episode["ep_date"] = published
+            current_episode["published_at"] = published
 
             if (
                 not most_recent_ep_date

@@ -1,4 +1,7 @@
+import Link from "next/link";
+import { useCallback, useState } from "react";
 import { Show } from "../../../../../hooks/queries/shows";
+import GradientBg from "../../../../generic/commonElements/GradientBg";
 import PictureTag from "../../../../generic/commonElements/PictureTag/PictureTag";
 import showImgParams from "../../../../../functions/showImgParams";
 import { ImgParams } from "../../../../../functions/showImgParams";
@@ -6,7 +9,8 @@ import styles from './CardImgContainer.module.scss'
 
 
 interface ImgContainerProps {
-    show:Show,
+    show: Pick<Show, 'sizes' | 'slug' | 'dom_colours' | 'showName'>,
+    linkClassName?: string,
 }
 
 function defineDisplaySizes(imgParams:ImgParams) {
@@ -45,25 +49,38 @@ function defineDisplaySizes(imgParams:ImgParams) {
         return displaySizesArr.join(', ');
 };
 
-function CardImgContainer ({show}:ImgContainerProps) {
-    // baseUrl, defaultImage, imageSizes, w2HRatio, needsPadding, displaySizes
+function CardImgContainer({ show, linkClassName }: ImgContainerProps) {
     const imgParams = showImgParams(show);
-    if (!imgParams) return null;
+    if (!show.slug || !imgParams) return null;
+
+    return <CardArtwork key={imgParams.defaultImage} show={show} imgParams={imgParams} linkClassName={linkClassName} />;
+}
+
+function CardArtwork({ show, imgParams, linkClassName }: ImgContainerProps & { imgParams: ImgParams }) {
+    const [failed, setFailed] = useState(false);
+    const handleError = useCallback(() => setFailed(true), []);
+    if (failed) return null;
+
     const displaySizes:string = defineDisplaySizes(imgParams);
     
     return (
-        <div className={`${styles.cardImgContainer} ${imgParams.needsPadding ? styles.cardImgPadded : styles.cardImgFullWidth}`} >
-            <PictureTag
-                loading = {undefined} 
-                alt="" 
-                imageSizes = {imgParams.imageSizes} 
-                baseUrl = {imgParams.baseUrl} 
-                displaySizes = {displaySizes}
-                defaultImage = {imgParams.defaultImage}
-                defaultHeight = {imgParams.imageSizes[0]['h']}
-                defaultWidth = {imgParams.imageSizes[0]['w']}
-                />
-        </div>
+        <GradientBg colours={show.dom_colours}>
+            <Link href={`/shows/${show.slug}`} className={linkClassName} aria-label={`Go to ${show.showName}`}>
+                <div className={`${styles.cardImgContainer} ${imgParams.needsPadding ? styles.cardImgPadded : styles.cardImgFullWidth}`}>
+                    <PictureTag
+                        loading={undefined}
+                        alt=""
+                        imageSizes={imgParams.imageSizes}
+                        baseUrl={imgParams.baseUrl}
+                        displaySizes={displaySizes}
+                        defaultImage={imgParams.defaultImage}
+                        defaultHeight={imgParams.imageSizes[0].h}
+                        defaultWidth={imgParams.imageSizes[0].w}
+                        onError={handleError}
+                    />
+                </div>
+            </Link>
+        </GradientBg>
     )
 }
 

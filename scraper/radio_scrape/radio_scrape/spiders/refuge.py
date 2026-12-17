@@ -183,9 +183,12 @@ class RefugeEpisodesSpider(RefugeArchiveSpider):
             self.seen_audio.add(audio)
             if ep_date not in self.known[show["id"]]:
                 self.known[show["id"]].add(ep_date)
-                yield mp3_range_request(audio, self.parse_audio, show_id=show["id"], ep_date=ep_date)
+                source_title = f"{title} | {host}" if host else title
+                yield mp3_range_request(audio, self.parse_audio, show_id=show["id"], ep_date=ep_date,
+                                        source_title=source_title)
 
-    def parse_audio(self, response, show_id, ep_date):
+    def parse_audio(self, response, show_id, ep_date, source_title):
         file_size = mp3_range_size(response)
         if file_size is not None:
-            yield EpisodeItem(show_id=show_id, ep_date=ep_date, mp3=response.url, file_size=file_size)
+            yield EpisodeItem(show_id=show_id, ep_date=ep_date, mp3=response.url,
+                              file_size=file_size, source_title=source_title)

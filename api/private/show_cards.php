@@ -1,5 +1,6 @@
 <?php
 require_once __DIR__ . '/rolling_archive.php';
+require_once __DIR__ . '/episode_dates.php';
 
 function expired_audio_condition($now)
 {
@@ -9,6 +10,11 @@ function expired_audio_condition($now)
         $expired[] = "(s.source = '{$source}' AND e.ep_date <= '{$cutoff}')";
     }
     return implode(' OR ', $expired);
+}
+
+function playable_episode_condition($expired)
+{
+    return "e.ep_date IS NOT NULL AND e.mp3 REGEXP '^https?://[^/[:space:]]+' AND NOT ({$expired})";
 }
 
 function curated_show_condition($expired)
@@ -62,14 +68,17 @@ function show_cards_sql($filter, $expired, $membership, $include_episode_id = fa
 {
     $episode_id = $include_episode_id ? 'e.id AS latest_episode_id,' : '';
     $home = $home_membership === null ? '' : "{$home_membership} AS on_home,";
+    $latest = latest_episode_id_sql('s.id');
+    $freshness = episode_freshness_sql('e');
     return "SELECT s.`desc`, s.duration, s.email, s.ext_link, s.host, s.id, s.internal_link,
         s.showName, s.slug, s.source, i.dom_colours, i.sizes, {$episode_id} {$home}
         CASE WHEN {$expired} THEN NULL ELSE e.mp3 END AS mp3, e.ep_date AS newestEpDate,
+        DATE_FORMAT(e.published_at, '%Y-%m-%dT%H:%i:%sZ') AS newestPublishedAt,
         (SELECT JSON_ARRAYAGG(st.tag_id) FROM show_tags st WHERE st.show_id = s.id) AS tagIds,
         (SELECT JSON_ARRAYAGG(JSON_OBJECT('link', f.link, 'feedType', f.feedType)) FROM ext_feed_links f WHERE f.show_id = s.id) AS extFeeds,
         {$membership} AS recommended
         FROM shows s
-        JOIN episodes e ON e.show_id = s.id AND e.ep_date = (SELECT MAX(e2.ep_date) FROM episodes e2 WHERE e2.show_id = s.id)
+        JOIN episodes e ON e.id = {$latest}
         LEFT JOIN show_images i ON i.show_id = s.id AND i.synched = 1
-        WHERE s.canonical_show_id IS NULL AND {$filter} ORDER BY e.ep_date DESC, s.id DESC";
+        WHERE s.canonical_show_id IS NULL AND {$filter} ORDER BY {$freshness} DESC, s.id DESC";
 }

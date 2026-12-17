@@ -1,4 +1,5 @@
 import { Fragment, useState } from 'react';
+import Head from 'next/head';
 import { useRouter } from 'next/router'
 import { dehydrate, QueryClient} from 'react-query';
 import { Server, Client } from "react-hydration-provider";
@@ -17,9 +18,11 @@ import CardCollection from '../../components/generic/layout/cardElements/cardCol
 import CardContent from '../../components/compodioSpecific/show/showCards/cardContent/CardContent';
 import FeedLinks from '../../components/compodioSpecific/show/podcastFeedLinks/feedLinks/FeedLinks'
 import EpDate from '../../components/compodioSpecific/show/epDate/EpDate';
+import EpisodeLabel from '../../components/compodioSpecific/show/epDate/EpisodeLabel';
 import { useEpisodePlayback } from '../../components/compodioSpecific/show/episodePlayback/EpisodePlayback';
 import { ShowEpisode, useShowEpisodes } from '../../hooks/queries/showEpisodes';
 import { usePageShows } from '../../hooks/queries/shows';
+import { usePlaybackProgressStore } from '../../stores/playbackProgressStore';
 import TagsContainer from '../../components/generic/layout/cardElements/TagsContainer/TagsContainer';
 
 import styles from './showsPage.module.scss'
@@ -41,20 +44,27 @@ import styles from './showsPage.module.scss'
 //     }
 //   }
 
+interface ShowPageProps {
+  initialShowName: string | null;
+}
+
 export async function getServerSideProps(context: { params?: { slug?: string } }) {
   const slug = context.params?.slug;
   const base = process.env.INTERNAL_API_URI || process.env.NEXT_PUBLIC_API_URI;
   if (slug && base) {
     try {
-      const response = await fetch(`${base}/show_alias.php?slug=${encodeURIComponent(slug)}`);
+      const response = await fetch(`${base}/show_alias.php?slug=${encodeURIComponent(slug)}&includeTitle=1`);
       if (!response.ok) throw new Error('Alias lookup failed');
-      const alias = await response.json();
-      if (alias?.slug) return { redirect: { destination: `/shows/${encodeURIComponent(alias.slug)}`, permanent: true } };
+      const show = await response.json();
+      if (typeof show?.slug === 'string' && show.slug) {
+        return { redirect: { destination: `/shows/${encodeURIComponent(show.slug)}`, permanent: true } };
+      }
+      if (typeof show?.showName === 'string') return { props: { initialShowName: show.showName.trim() || null } };
     } catch (error) {
       console.error('Could not resolve show alias', error);
     }
   }
-  return { props: {} };
+  return { props: { initialShowName: null } };
 }
 
 
@@ -95,17 +105,23 @@ function websiteKey(value?: string | null) {
 
 function EpisodePlayRow({ episode, showId, showName }: { episode: ShowEpisode; showId: string; showName: string }) {
   const playEpisode = useEpisodePlayback();
+  const progress = usePlaybackProgressStore(state => state.episodes[episode.id]);
+  const action = progress?.heard ? 'Play again' : progress && progress.position > 0 ? 'Resume' : 'Play';
   const dateId = `episode-date-${episode.id}`;
   const playLabelId = `play-episode-${episode.id}`;
 
   return (
     <div className={styles.episodePlayRow}>
       <button type="button" aria-labelledby={`${playLabelId} ${dateId}`}
-        onClick={() => playEpisode({ ...episode, showId, showName })}>
-        <span id={playLabelId} className="screen-reader-text">Play episode from</span>
+        onClick={() => playEpisode({ ...episode, showId, showName }, progress?.heard)}>
         <IoPlaySharp aria-hidden="true" />
+        <span id={playLabelId} className={action === 'Play' ? 'screen-reader-text' : undefined}>{action}</span>
       </button>
-      <p id={dateId}><EpDate dtStr={episode.date} /></p>
+      <div>
+        <p id={dateId}><EpisodeLabel episode={episode} /></p>
+        {episode.publishedAt && (episode.title || episode.broadcastDate) &&
+          <p><small>Published <EpDate dtStr={episode.publishedAt} /></small></p>}
+      </div>
     </div>
   );
 }
@@ -119,7 +135,7 @@ function OlderEpisodes({ showId, showName, preview }: {
   const archive = useShowEpisodes(showId, true, expanded);
   const latest = preview.data?.episodes[0];
   const episodes = (archive.data?.episodes ?? preview.data?.episodes)
-    ?.filter(episode => latest && episode.date < latest.date);
+    ?.filter(episode => latest && episode.id !== latest.id);
   const hasMore = preview.data?.hasMore && !archive.data;
 
   if (episodes?.length === 0) return null;
@@ -154,7 +170,7 @@ function OlderEpisodes({ showId, showName, preview }: {
   );
 }
 
-export default function ShowPage() {
+export default function ShowPage({ initialShowName }: ShowPageProps) {
   const router = useRouter()
   const querySlug = router.query.slug as string
   const { data: shows, isLoading, isError, retry } = usePageShows('show', querySlug);
@@ -164,10 +180,12 @@ export default function ShowPage() {
   const latestEpisode = episodePreview.data?.episodes[0];
   
   const { cards: suggestions } = useSuggestions(shows, show?.id ?? null);
-  if (!show){
-    if (isLoading) return <p>Loading show...</p>;
-    if (isError) return <p>Could not load show. <button onClick={retry}>Retry</button></p>;
-    return <p>Show not found.</p>;
+  const title = <Head><title>{`${show?.showName?.trim() || initialShowName || 'Show'} | compodio`}</title></Head>;
+  if (!show) {
+    let message = <p>Show not found.</p>;
+    if (isLoading) message = <p>Loading show...</p>;
+    else if (isError) message = <p>Could not load show. <button onClick={retry}>Retry</button></p>;
+    return <>{title}{message}</>;
   }
 
   const description = show.desc?.replace(/\r\n?/g, '\n').trim();
@@ -180,6 +198,7 @@ export default function ShowPage() {
 
   return (
     <>
+    {title}
     <div className={styles.detailAndImageWrapper}>
 
       <div className={styles.showImgWrapper}>

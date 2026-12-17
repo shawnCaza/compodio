@@ -6,6 +6,7 @@
 
 # useful for handling different item types with a single interface
 from itemadapter import ItemAdapter
+from radio_scrape.radio_scrape.episode_dates import broadcast_calendar
 from radio_scrape.radio_scrape.scraper_MySQL import MySQL
 
 import requests
@@ -24,6 +25,9 @@ class RefreshCategoriesOnClose:
 class SaveEpisode(RefreshCategoriesOnClose):
     def process_item(self, episode, spider):
         if episode:
+            if episode.get("broadcast_date") is None:
+                episode["broadcast_date"], episode["broadcast_time"] = broadcast_calendar(spider.name, episode["ep_date"])
+            episode["source_title"] = " ".join((episode.get("source_title") or "").split()) or None
             print(episode, "\n\n")
             mySQL = MySQL()
             mySQL.insert_episode(episode)

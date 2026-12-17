@@ -11,6 +11,7 @@ from scrapy import Selector
 from w3lib.html import remove_tags
 
 from radio_scrape.radio_scrape.archive_audio import audio_range_size, mp3_range_request
+from radio_scrape.radio_scrape.episode_rotation import episode_requests, invalid_archive
 from radio_scrape.radio_scrape.items import EpisodeItem, ShowItem
 from radio_scrape.radio_scrape.pipeline_definitions import episode_pipelines, show_pipelines
 from radio_scrape.radio_scrape.scraper_MySQL import MySQL
@@ -120,6 +121,7 @@ class RadiozArchiveSpider(scrapy.Spider):
         links = programme_links(inline_data(response, "soylent_menus", "soylent_features"))
         page = inline_data(response, "soylent_page_data", "soylent_footer")
         seen = set()
+        candidates = []
         for el in elements(page):
             if el.get("subtype") != "podcastGrid":
                 continue
@@ -130,12 +132,19 @@ class RadiozArchiveSpider(scrapy.Spider):
                         or not re.fullmatch(r"/data/soylent/podcast_data_[0-9]+\.json", api)):
                     continue
                 seen.add(key)
-                yield scrapy.Request(BASE + api, self.parse_library, cb_kwargs={"key": key, "profile": links[key]})
+                request = scrapy.Request(BASE + api, self.parse_library, cb_kwargs={"key": key, "profile": links[key]})
+                if isinstance(self, RadiozEpisodesSpider):
+                    if key in self.shows:
+                        candidates.append((self.shows[key]["id"], request))
+                else:
+                    yield request
+        yield from episode_requests(self, SOURCE, candidates)
 
     def parse_library(self, response, key, profile):
         data = response.json()
         podcast = data.get("podcast", {})
         if data.get("success") is not True or show_key(podcast.get("title", "")) != key:
+            invalid_archive(response)
             return
         available = list(recordings(podcast, self.now))
         if available:

@@ -3,6 +3,9 @@ import { useQuery } from 'react-query';
 export interface ShowEpisode {
   id: string;
   date: string;
+  title?: string | null;
+  broadcastDate?: string | null;
+  publishedAt?: string | null;
   audioUrl: string;
 }
 

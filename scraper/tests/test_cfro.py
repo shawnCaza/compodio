@@ -91,7 +91,7 @@ class CfroTests(unittest.TestCase):
                          + recording("2026-11-27T04:00:00", "https://example.com/fake.mp3")
                          + recording("2025-11-02T01:30:00"))
         date = datetime(2026, 11, 27, 1)
-        self.assertEqual(list(archive_recordings(page)), [(date, AUDIO_URL)])
+        self.assertEqual(list(archive_recordings(page)), [(date, AUDIO_URL, "Example broadcast")])
         spider = CfroEpisodesSpider()
         spider.excluded = set()
         self.assertEqual(list(spider.parse(page, 7, {date})), [])
@@ -101,6 +101,7 @@ class CfroTests(unittest.TestCase):
                             headers={"Content-Type": "audio/mpeg", "Content-Range": "bytes 0-1/123456"})
         episode, = spider.parse_audio(response, **request.cb_kwargs)
         self.assertEqual(episode["mp3"], AUDIO_URL)
+        self.assertEqual(episode["source_title"], "Example broadcast")
         self.assertEqual(episode["file_size"], 123456)
         with self.assertLogs("cfro_episodes", level="WARNING"):
             self.assertEqual(list(spider.parse_audio(response.replace(status=200), **request.cb_kwargs)), [])

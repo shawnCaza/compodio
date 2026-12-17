@@ -1,5 +1,6 @@
 import { useEffect, useMemo } from 'react';
 import { useQuery, useQueryClient } from 'react-query';
+import type { FavouriteEpisodePage } from './favouriteEpisodes';
 
 export const showsStaleTime = () => 600000;
 const responseLifetimes = new WeakMap<Show[], number>();
@@ -17,6 +18,7 @@ export interface Show {
   mp3: string | null;
   latestEpisodeAudioUrl?: string | null;
   newestEpDate: string;
+  newestPublishedAt?: string | null;
   showName: string;
   slug: string | null;
   source: string;
@@ -44,7 +46,7 @@ export const getShows = () => fetchShows('catalog');
 
 interface HomeShows {
   shows: Show[];
-  favourites: Show[];
+  favouriteEpisodes: FavouriteEpisodePage | null;
 }
 
 export function useHomeShows(favouriteIds: string[], enabled: boolean) {
@@ -52,16 +54,16 @@ export function useHomeShows(favouriteIds: string[], enabled: boolean) {
   const key = useMemo(() => ['homeShows', ids], [ids]);
   const client = useQueryClient();
   const query = useQuery(key, async ({ signal }): Promise<HomeShows> => {
-    if (!ids) return { shows: await fetchShows('home'), favourites: [] };
+    if (!ids) return { shows: await fetchShows('home'), favouriteEpisodes: null };
 
     const response = await fetch(`${process.env.NEXT_PUBLIC_API_URI}/get_shows.php?view=home`, {
       method: 'POST',
-      body: new URLSearchParams({ favourite_ids: ids }),
+      body: new URLSearchParams({ favourite_ids: ids, favourite_episodes: '1' }),
       signal,
     });
     if (!response.ok) throw new Error('Could not load shows');
     const data = await response.json();
-    if (!Array.isArray(data?.shows) || !Array.isArray(data?.favourites)) {
+    if (!Array.isArray(data?.shows) || !Array.isArray(data?.favouriteEpisodes?.episodes)) {
       throw new Error('Invalid homepage show list');
     }
     return data;

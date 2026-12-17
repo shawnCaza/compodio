@@ -12,6 +12,7 @@ from radio_scrape.radio_scrape.ckut_audio import (
     archive_filename,
     ready_audio_size,
 )
+from radio_scrape.radio_scrape.episode_rotation import episode_requests
 from radio_scrape.radio_scrape.items import EpisodeItem
 from radio_scrape.radio_scrape.pipeline_definitions import episode_pipelines
 from radio_scrape.radio_scrape.scraper_MySQL import MySQL
@@ -34,11 +35,16 @@ class CkutEps(scrapy.Spider):
 
     def start_requests(self):
 
+        candidates = []
         for show in self.show_results:
-            yield scrapy.Request(
+            if not show["internal_link"]:
+                continue
+            request = scrapy.Request(
                 show["internal_link"],
                 meta={"id": show["id"], "show_name": show["showName"]},
             )
+            candidates.append((show["id"], request))
+        yield from episode_requests(self, "ckut", candidates)
 
     def parse(self, response):
 
@@ -86,7 +92,7 @@ class CkutEps(scrapy.Spider):
                 ):
                     # use urljoin to get the full url from relative path
                     next_page = response.urljoin(potential_next_page)
-                    yield scrapy.Request(next_page, callback=self.parse)
+                    yield scrapy.Request(next_page, callback=self.parse, meta=response.meta.copy())
                     break
         time.sleep(2)
 

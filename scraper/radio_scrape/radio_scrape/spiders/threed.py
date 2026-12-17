@@ -12,6 +12,7 @@ from w3lib.html import remove_tags
 from w3lib.url import safe_url_string
 
 from radio_scrape.radio_scrape.archive_audio import mp3_range_request, mp3_range_size
+from radio_scrape.radio_scrape.episode_rotation import episode_requests, invalid_archive
 from radio_scrape.radio_scrape.items import EpisodeItem, ShowItem
 from radio_scrape.radio_scrape.pipeline_definitions import episode_pipelines, show_pipelines
 from radio_scrape.radio_scrape.scraper_MySQL import MySQL
@@ -130,6 +131,7 @@ class ThreedArchiveSpider(scrapy.Spider):
             self.known[row["show_id"]].add(row["ep_date"])
         self.seen_programmes = set()
         self.seen_audio = set()
+        self.episode_candidates = []
         yield scrapy.Request(f"{CATALOGUE}?per_page=100&page=1", self.parse_catalogue, cb_kwargs={"page": 1})
 
     def parse_catalogue(self, response, page):
@@ -137,13 +139,18 @@ class ThreedArchiveSpider(scrapy.Spider):
             details = programme(row)
             if not details or details["key"] in self.excluded or details["key"] in self.seen_programmes:
                 continue
-            if isinstance(self, ThreedEpisodesSpider) and details["key"] not in self.shows:
-                continue
             self.seen_programmes.add(details["key"])
-            yield scrapy.Request(details["link"], self.parse_programme, cb_kwargs={"details": details})
+            request = scrapy.Request(details["link"], self.parse_programme, cb_kwargs={"details": details})
+            if isinstance(self, ThreedEpisodesSpider):
+                if show := self.shows.get(details["key"]):
+                    self.episode_candidates.append((show["id"], request))
+            else:
+                yield request
         total = int(response.headers.get("X-WP-TotalPages", b"1"))
         if page < total:
             yield scrapy.Request(f"{CATALOGUE}?per_page=100&page={page + 1}", self.parse_catalogue, cb_kwargs={"page": page + 1})
+        elif isinstance(self, ThreedEpisodesSpider):
+            yield from episode_requests(self, SOURCE, self.episode_candidates)
 
 
 class ThreedShowsSpider(ThreedArchiveSpider):
@@ -175,6 +182,7 @@ class ThreedEpisodesSpider(ThreedArchiveSpider):
         raw = response.css("[data-loaded-episodes]::attr(data-loaded-episodes)").get()
         index = response.css("[data-episode-index]::attr(data-episode-index)").get()
         if not raw or not index:
+            invalid_archive(response)
             return
         loaded = json.loads(raw)
         loaded_ids = {row["id"] for row in loaded}

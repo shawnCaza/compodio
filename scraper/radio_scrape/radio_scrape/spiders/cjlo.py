@@ -8,6 +8,7 @@ import scrapy
 from slugify import slugify
 
 from radio_scrape.radio_scrape.description_format import format_description
+from radio_scrape.radio_scrape.episode_rotation import episode_requests, invalid_archive
 from radio_scrape.radio_scrape.items import EpisodeItem, ShowItem
 from radio_scrape.radio_scrape.pipeline_definitions import episode_pipelines, show_pipelines
 from radio_scrape.radio_scrape.scraper_MySQL import MySQL
@@ -128,23 +129,29 @@ class CjloEpisodesSpider(scrapy.Spider):
         for episode in db.get_episode_dates_by_source(SOURCE):
             recorded_dates[episode["show_id"]].add(episode["ep_date"])
 
+        candidates = []
         for show in db.get_shows_by_source(SOURCE):
             if show["internal_link"] and show_key(show["showName"] or "") not in excluded_names:
-                yield scrapy.Request(
+                request = scrapy.Request(
                     show["internal_link"],
                     cb_kwargs={
                         "show_id": show["id"],
                         "recorded_dates": recorded_dates[show["id"]],
                     },
                 )
+                candidates.append((show["id"], request))
+        yield from episode_requests(self, SOURCE, candidates)
 
     def parse(self, response, show_id, recorded_dates):
         archive = response.css(".node-show .view-show-episode-archive")
+        if not archive:
+            invalid_archive(response)
         for row in archive.css("tbody tr"):
             if not row.css("td.views-field-field-episode-audio img"):
                 continue
 
-            episode_link = row.css("td.views-field-title a::attr(href)").get()
+            episode = row.css("td.views-field-title a")
+            episode_link = episode.attrib.get("href")
             air_date = row.css(".date-display-single::attr(content)").get()
             if not episode_link or not air_date:
                 continue
@@ -163,7 +170,8 @@ class CjloEpisodesSpider(scrapy.Spider):
                 yield response.follow(
                     episode_link,
                     callback=self.parse_episode,
-                    cb_kwargs={"show_id": show_id, "ep_date": ep_date},
+                    cb_kwargs={"show_id": show_id, "ep_date": ep_date,
+                               "source_title": episode.xpath("normalize-space(.)").get()},
                 )
 
         next_page = archive.css(".pager-next a::attr(href)").get()
@@ -173,7 +181,7 @@ class CjloEpisodesSpider(scrapy.Spider):
                 cb_kwargs={"show_id": show_id, "recorded_dates": recorded_dates},
             )
 
-    def parse_episode(self, response, show_id, ep_date):
+    def parse_episode(self, response, show_id, ep_date, source_title=None):
         audio_links = response.css(".node-episode .field-name-field-episode-audio a::attr(href)")
         for href in audio_links.getall():
             audio_url = response.urljoin(href)
@@ -189,11 +197,11 @@ class CjloEpisodesSpider(scrapy.Spider):
                 audio_url,
                 method="HEAD",
                 callback=self.parse_audio,
-                cb_kwargs={"show_id": show_id, "ep_date": ep_date},
+                cb_kwargs={"show_id": show_id, "ep_date": ep_date, "source_title": source_title},
             )
             return
 
-    def parse_audio(self, response, show_id, ep_date):
+    def parse_audio(self, response, show_id, ep_date, source_title=None):
         content_type = response.headers.get(b"Content-Type", b"").split(b";", 1)[0].strip().lower()
         if content_type != b"audio/mpeg":
             self.logger.warning("CJLO MP3 returned %r at %s", content_type, response.url)
@@ -203,6 +211,7 @@ class CjloEpisodesSpider(scrapy.Spider):
         yield EpisodeItem(
             show_id=show_id,
             ep_date=ep_date,
+            source_title=source_title,
             mp3=response.url,
             file_size=int(length) if length.isdigit() else 0,
         )

@@ -1,5 +1,6 @@
 """WFMU archive notices link M3U playlists, rather than podcast enclosures."""
 from collections import defaultdict
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 import re
@@ -10,6 +11,7 @@ import scrapy
 
 from radio_scrape.radio_scrape.archive_audio import mp3_range_request, mp3_range_size
 from radio_scrape.radio_scrape.description_format import format_description
+from radio_scrape.radio_scrape.episode_rotation import episode_fallback, episode_requests, invalid_archive
 from radio_scrape.radio_scrape.items import EpisodeItem, ShowItem
 from radio_scrape.radio_scrape.pipeline_definitions import episode_pipelines, show_pipelines
 from radio_scrape.radio_scrape.scraper_MySQL import MySQL
@@ -86,7 +88,44 @@ def archive_notices(response, now):
             continue
         local = published.astimezone(TORONTO)
         if not local.fold:
-            yield local.replace(tzinfo=None), f"{BASE}/listen.m3u?show={query['show'][0]}&archive={query['archive'][0]}"
+            yield ArchiveNotice(
+                local.replace(tzinfo=None),
+                published.astimezone(timezone.utc).replace(tzinfo=None),
+                query["show"][0],
+                query["archive"][0],
+                entry.xpath("normalize-space(title)").get(),
+            )
+
+
+@dataclass(frozen=True)
+class ArchiveNotice:
+    episode_date: datetime
+    published_at: datetime
+    playlist_id: str
+    archive_id: str
+    title: str
+
+    @property
+    def audio_playlist(self):
+        return f"{BASE}/listen.m3u?show={self.playlist_id}&archive={self.archive_id}"
+
+
+def broadcast_metadata(response, fallback_title):
+    for heading in response.css("h2"):
+        label = heading.xpath("normalize-space(.)").get()
+        match = re.search(r": Playlist from ([A-Za-z]+ \d{1,2}, \d{4})$", label, re.I)
+        if not match:
+            continue
+        try:
+            day = datetime.strptime(match[1], "%B %d, %Y").date()
+        except ValueError:
+            continue
+        for node in response.css("h2, h3, h4, strong, b"):
+            date_label, _, title = node.xpath("normalize-space(.)").get().partition(": ")
+            if date_label == match[1] and title:
+                return day, title
+        return day, fallback_title
+    return None, fallback_title
 
 
 def playlist_audio(response):
@@ -140,24 +179,46 @@ class WfmuEpisodesSpider(scrapy.Spider):
         for row in db.get_episode_dates_by_source(SOURCE):
             self.known[row["show_id"]].add(row["ep_date"])
         self.seen_audio = set()
+        candidates = []
         for show in db.get_shows_by_source(SOURCE):
             match = re.fullmatch(re.escape(BASE) + r"/playlists/([A-Za-z0-9_-]+)", show["internal_link"] or "")
             if match and show_key(show["showName"]) not in excluded:
-                yield scrapy.Request(f"{BASE}/archivefeed/mp3/{match[1]}.xml", self.parse, cb_kwargs={"show_id": show["id"]})
+                request = scrapy.Request(f"{BASE}/archivefeed/mp3/{match[1]}.xml", self.parse, cb_kwargs={"show_id": show["id"]})
+                candidates.append((show["id"], request))
+        yield from episode_requests(self, SOURCE, candidates)
 
     def parse(self, response, show_id):
-        for ep_date, playlist in archive_notices(response, self.now):
-            if ep_date not in self.known[show_id]:
-                self.known[show_id].add(ep_date)
-                yield scrapy.Request(playlist, self.parse_playlist, cb_kwargs={"show_id": show_id, "ep_date": ep_date})
+        if not response.css("rss channel"):
+            invalid_archive(response)
+        for notice in archive_notices(response, self.now):
+            if notice.episode_date not in self.known[show_id]:
+                self.known[show_id].add(notice.episode_date)
+                yield scrapy.Request(notice.audio_playlist, self.parse_playlist,
+                                     cb_kwargs={"show_id": show_id, "notice": notice})
 
-    def parse_playlist(self, response, show_id, ep_date):
+    def parse_playlist(self, response, show_id, notice):
         audio = playlist_audio(response)
         if audio and audio not in self.seen_audio:
             self.seen_audio.add(audio)
-            yield mp3_range_request(audio, self.parse_audio, show_id=show_id, ep_date=ep_date)
+            yield scrapy.Request(
+                f"https://www.wfmu.org/playlists/shows/{notice.playlist_id}",
+                self.parse_broadcast, errback=self.broadcast_failed,
+                cb_kwargs={"audio": audio, "show_id": show_id, "notice": notice},
+            )
 
-    def parse_audio(self, response, show_id, ep_date):
+    def parse_broadcast(self, response, audio, show_id, notice):
+        day, title = broadcast_metadata(response, notice.title)
+        yield mp3_range_request(audio, self.parse_audio, show_id=show_id, notice=notice,
+                                broadcast_date=day, source_title=title)
+
+    def broadcast_failed(self, failure):
+        args = failure.request.cb_kwargs
+        replacement = mp3_range_request(args["audio"], self.parse_audio, show_id=args["show_id"], notice=args["notice"],
+                                        broadcast_date=None, source_title=args["notice"].title)
+        yield episode_fallback(self, failure.request, replacement)
+
+    def parse_audio(self, response, show_id, notice, broadcast_date, source_title):
         size = mp3_range_size(response)
         if size is not None:
-            yield EpisodeItem(show_id=show_id, ep_date=ep_date, mp3=response.url, file_size=size)
+            yield EpisodeItem(show_id=show_id, ep_date=notice.episode_date, mp3=response.url, file_size=size,
+                              published_at=notice.published_at, broadcast_date=broadcast_date, source_title=source_title)

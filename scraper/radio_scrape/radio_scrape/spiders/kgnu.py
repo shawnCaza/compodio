@@ -8,6 +8,7 @@ import scrapy
 
 from radio_scrape.radio_scrape.archive_audio import mp3_range_request, mp3_range_size
 from radio_scrape.radio_scrape.description_format import format_description
+from radio_scrape.radio_scrape.episode_rotation import episode_requests, invalid_archive
 from radio_scrape.radio_scrape.items import EpisodeItem, ShowItem
 from radio_scrape.radio_scrape.pipeline_definitions import episode_pipelines, show_pipelines
 from radio_scrape.radio_scrape.scraper_MySQL import MySQL
@@ -133,9 +134,16 @@ class KgnuScheduleSpider(scrapy.Spider):
         if not programs:
             self.logger.warning("No KGNU shows found on the station schedule")
         self.load_episodes(db)
-        for url, metadata in programs.items():
-            if show_key(metadata["title"]) not in excluded and self.should_fetch(url):
-                yield scrapy.Request(url, self.parse_show, cb_kwargs={"metadata": metadata})
+        requests = (
+            scrapy.Request(url, self.parse_show, cb_kwargs={"metadata": metadata})
+            for url, metadata in programs.items()
+            if show_key(metadata["title"]) not in excluded and self.should_fetch(url)
+        )
+        if isinstance(self, KgnuEpisodesSpider):
+            candidates = ((self.existing[request.url]["id"], request) for request in requests)
+            yield from episode_requests(self, SOURCE, candidates)
+        else:
+            yield from requests
 
     def load_episodes(self, db):
         pass
@@ -184,6 +192,8 @@ class KgnuEpisodesSpider(KgnuScheduleSpider):
         program_url = show_url(response.url)
         show = self.existing.get(program_url)
         fields = archive_fields(response)
+        if not show or not fields:
+            invalid_archive(response)
         if show and fields:
             fields.update(
                 startdate=(self.now.date() - timedelta(days=ARCHIVE_DAYS)).strftime("%m/%d/%Y"),

@@ -2,6 +2,7 @@ import argparse
 import logging
 
 from dotenv import load_dotenv
+from radio_scrape.radio_scrape.episode_rotation import MIDDLEWARE
 from radio_scrape.radio_scrape.show_categories import refresh
 from scrapy.crawler import CrawlerProcess
 from scrapy.utils.project import get_project_settings
@@ -240,13 +241,20 @@ def main():
             )
             return
 
+        database.use_compodio_DB(cursor)
+        if not args.wwoz_only:
+            # Check the migration before starting the crawl or updating archive data.
+            cursor.execute("SELECT 1 FROM episode_show_checks LIMIT 0")
+            cursor.fetchall()
         if not args.cjlo_only:
-            database.use_compodio_DB(cursor)
             group_editions(cursor, apply=True, series_name=OVERNIGHT.name)
             connection.commit()
 
         settings = get_project_settings()
         settings.set("DEFER_CATEGORY_REFRESH", True, priority="cmdline")
+        spider_middlewares = settings.getdict("SPIDER_MIDDLEWARES")
+        spider_middlewares[MIDDLEWARE] = 900
+        settings.set("SPIDER_MIDDLEWARES", spider_middlewares, priority="cmdline")
         process = CrawlerProcess(settings)
         failures = []
         crawl = crawl_stations(

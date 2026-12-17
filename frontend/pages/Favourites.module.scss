@@ -1,0 +1,16 @@
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.75rem 1rem;
+  margin-block-end: 1rem;
+
+  select {
+    max-width: 100%;
+    padding: 0.5rem;
+  }
+}
+
+.loadMore {
+  margin: 1rem auto 0;
+}

@@ -27,6 +27,22 @@
   }
 }
 
+.episodeRow {
+  --home-row-height: calc(var(--home-card-width) * 9 / 16 + 11rem);
+}
+
+.episodeMessage {
+  display: grid;
+  min-block-size: var(--home-row-height);
+  align-content: center;
+  justify-items: start;
+  margin: 0;
+}
+
+.episodeTools {
+  padding-block-start: 0.75rem;
+}
+
 .placeholders {
   display: flex;
   gap: 10px;

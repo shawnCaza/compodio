@@ -269,9 +269,13 @@ def _process_image(props, body_path, image_root, database):
     published = False
     try:
         props.folder = str(staging)
-        with Image.open(body_path) as source:
-            with ImageOps.exif_transpose(source).convert("RGB") as image:
-                _save_image_variations(props, image)
+        with Image.open(body_path) as source, ImageOps.exif_transpose(source) as oriented:
+            if oriented.mode == "P" and isinstance(oriented.info.get("transparency"), bytes):
+                with oriented.convert("RGBA") as rgba, rgba.convert("RGB") as image:
+                    _save_image_variations(props, image)
+            else:
+                with oriented.convert("RGB") as image:
+                    _save_image_variations(props, image)
         try:
             props.dom_colours = dominant_colours(file_path(props, "jpg", str(props.sizes[0].w)))
         except Exception as exc:
@@ -437,10 +441,10 @@ def _dispatch_jobs(shows, image_root, database, workers, limits):
                                 job.redirects += 1
                                 job.retried = False
                                 pending.append(job)
-                            elif result.status == 404:
+                            elif result.status in (404, 410):
                                 limits.success(host)
                                 counts["missing"] += 1
-                                logger.warning(f"Missing image for show {job.show.id} at {job.url}")
+                                logger.warning(f"Missing image for show {job.show.id} at {job.url}: HTTP {result.status}")
                             elif not 200 <= result.status < 300:
                                 raise ValueError(f"HTTP {result.status}")
                             else:

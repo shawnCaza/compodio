@@ -111,10 +111,13 @@ class MySQL:  # ------------------------------------------------------
         conn, cursor = self.connect()
         try:
             self.use_compodio_DB(cursor)
+            published_at = episode.get("published_at") or datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0)
             values = (
                 episode["show_id"], episode["ep_date"], episode["mp3"], episode["file_size"],
+                published_at, episode.get("source_title"),
+                episode.get("broadcast_date"), episode.get("broadcast_time"),
             )
-            columns = "show_id, ep_date, mp3, file_size"
+            columns = "show_id, ep_date, mp3, file_size, published_at, source_title, broadcast_date, broadcast_time"
             if "broadcast_host" in episode:
                 columns += ", broadcast_host"
                 values += (episode["broadcast_host"],)

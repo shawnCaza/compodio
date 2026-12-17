@@ -21,7 +21,7 @@ export default function TagPage() {
   return (
     <>
       <Head>
-        <title>#{queryTag} - compodio</title>
+        <title>{queryTag ? `#${queryTag} | compodio` : 'Tags | compodio'}</title>
         <meta name="description" content="Community Radio Podcasts tagged with {pageTag.tag}" />
 
       </Head>

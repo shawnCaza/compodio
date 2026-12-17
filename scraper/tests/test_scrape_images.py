@@ -3,6 +3,7 @@ from stat import S_IMODE
 import threading
 import time
 import unittest
+import warnings
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -66,6 +67,23 @@ class ImageScraperTests(unittest.TestCase):
             methods = [method for sid, method, _, _ in events if sid == show_id]
             self.assertEqual(methods, ["HEAD", "GET"])
 
+    def test_gone_image_is_missing_and_preserves_cached_artwork(self):
+        show = self.show(1, "https://example.test/expired.jpg")
+        target = self.root / show.slug
+        target.mkdir()
+        cached = target / f"{show.slug}_10.jpg"
+        cached.write_bytes(b"cached artwork")
+        database = Mock()
+        gone = scraper.RequestResult(410, {}, completed=time.monotonic())
+        with patch.object(scraper, "_request", return_value=gone) as request:
+            result = scraper._run_jobs([show], self.root, database)
+
+        request.assert_called_once()
+        database.insert_image.assert_not_called()
+        self.assertEqual(result["missing"], 1)
+        self.assertEqual(result["failed"], 0)
+        self.assertEqual(cached.read_bytes(), b"cached artwork")
+
     def test_publishing_and_database_failure_restores_previous_files(self):
         class Database:
             fail = False
@@ -98,6 +116,20 @@ class ImageScraperTests(unittest.TestCase):
         self.assertFalse((target / "show-1.webp").exists())
         self.assertEqual(S_IMODE(target.stat().st_mode), 0o755)
         self.assertEqual(database.calls, 2)
+
+    def test_palette_with_byte_transparency_produces_rgb_variants_without_warning(self):
+        source = self.root / "input.png"
+        with Image.new("P", (10, 10), 1) as image:
+            image.putpalette([0, 0, 255, 255, 0, 0] + [0] * 762)
+            image.save(source, transparency=b"\x00\x80")
+        props = scraper.ImageProps({}, "show-1", "", None, "https://example.test/a", 1)
+        with warnings.catch_warnings(), patch.object(scraper, "dominant_colours", return_value=["#ff0000"]):
+            warnings.filterwarnings("error", message="Palette images with Transparency expressed in bytes")
+            scraper._process_image(props, source, self.root, Mock())
+
+        for extension in ("jpg", "webp"):
+            with Image.open(self.root / "show-1" / f"show-1_10.{extension}") as variant:
+                self.assertEqual(variant.mode, "RGB")
 
     def test_responsive_variants_cover_sizes_and_extreme_aspect_ratios(self):
         for width, height in ((10, 10), (2000, 2), (1, 2000), (800, 400)):
@@ -139,12 +171,14 @@ class ImageScraperTests(unittest.TestCase):
 
         shows = [self.show(1, "https://same.test/a"), self.show(2, "https://same.test/b")]
         shows += [self.show(i, f"https://host{i}.test/a") for i in range(3, 6)]
+        serial_root = self.root / "serial"
+        serial_root.mkdir()
         with patch.object(scraper, "_request", side_effect=request), \
              patch.object(scraper, "_process_image", side_effect=process), \
              patch.object(scraper, "CHECK_DELAY", 0.01), \
              patch.object(scraper, "DOWNLOAD_DELAY", 0.08):
             start = time.monotonic()
-            scraper._run_jobs(shows, self.root, object(), workers=1)
+            scraper._run_jobs(shows, serial_root, object(), workers=1)
             serial = time.monotonic() - start
             events.clear()
             start = time.monotonic()
@@ -189,7 +223,8 @@ class ImageScraperTests(unittest.TestCase):
             result = scraper._run_jobs([show], self.root, object())
             self.assertEqual(result["deferred"], 1)
             self.assertEqual(request.call_count, 2)
-            result = scraper._run_jobs([show], self.root, object())
+            other_show = self.show(2, "https://example.test/other")
+            result = scraper._run_jobs([other_show], self.root, object())
             self.assertEqual(result["deferred"], 1)
             self.assertEqual(request.call_count, 2)
 

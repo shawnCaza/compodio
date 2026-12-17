@@ -3,7 +3,6 @@ import EpDate from '../../epDate/EpDate';
 import Desc from '../../../../generic/layout/cardElements/desc/Desc';
 import FeedLinks from '../../podcastFeedLinks/feedLinks/FeedLinks';
 import ShowLink from '../../ShowLink';
-import GradientBg from '../../../../generic/commonElements/GradientBg';
 import CardImgContainer from '../ImgContainer/CardImgContainer';
 import TagsContainer from '../../../../generic/layout/cardElements/TagsContainer/TagsContainer';
 import ContentSection from '../../../../generic/layout/ContentSection/contentSection';
@@ -20,17 +19,13 @@ interface cardContentProps {
       <div> 
         <Heading>
           <div className={styles.epDate}>
-            <EpDate dtStr={currentCard.newestEpDate} />
+            <EpDate dtStr={currentCard.newestPublishedAt ?? currentCard.newestEpDate} />
           </div>
           <ShowLink slug={currentCard.slug}>
             <h3 className={styles.title}>{currentCard.showName}</h3>
           </ShowLink>
         </Heading>
-        <GradientBg colours={currentCard.dom_colours}>
-          <ShowLink slug={currentCard.slug}>
-            <CardImgContainer show={currentCard} />
-          </ShowLink>
-        </GradientBg>
+        <CardImgContainer show={currentCard} />
       </div>
       <ContentSection heading='Subscribe:' tag='h5' centered={true} spacing='tight'>
         <FeedLinks showId={currentCard.id} slug={currentCard.slug} showName={currentCard.showName} extFeeds={currentCard.extFeeds} />

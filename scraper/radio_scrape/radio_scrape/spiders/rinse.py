@@ -8,6 +8,7 @@ from zoneinfo import ZoneInfo
 import scrapy
 from w3lib.url import safe_url_string
 
+from radio_scrape.radio_scrape.episode_rotation import episode_requests, invalid_archive
 from radio_scrape.radio_scrape.items import EpisodeItem, ShowItem
 from radio_scrape.radio_scrape.pipeline_definitions import episode_pipelines, show_pipelines
 from radio_scrape.radio_scrape.scraper_MySQL import MySQL
@@ -239,13 +240,14 @@ class RinseEpisodesSpider(RinseChannelSpider):
         recorded_dates = defaultdict(set)
         for episode in db.get_episode_dates_by_source(self.source):
             recorded_dates[episode["show_id"]].add(episode["ep_date"])
+        candidates = []
         for show in db.get_shows_by_source(self.source):
             url = urlsplit(show["internal_link"] or "")
             path = SHOW_PATH.fullmatch(unquote(url.path))
             if (url.scheme, url.netloc) == ("https", "www.rinse.fm") and path and (
                 show_key(show["showName"]) not in excluded_names
             ):
-                yield scrapy.Request(
+                request = scrapy.Request(
                     f"{ORIGIN}/shows/{path[1]}",
                     cb_kwargs={
                         "slug": path[1],
@@ -253,11 +255,15 @@ class RinseEpisodesSpider(RinseChannelSpider):
                         "recorded_dates": recorded_dates[show["id"]],
                     },
                 )
+                candidates.append((show["id"], request))
+        yield from episode_requests(self, self.source, candidates)
 
     def parse(self, response, slug, show_id, recorded_dates):
         show, episodes = show_archive(response, slug, self.channel, self.station_timezone)
         if not show or not episodes:
             self.logger.warning("Missing Rinse %s archive at %s", self.channel, response.url)
+            if not show:
+                invalid_archive(response)
             return
         if not qualifies_as_ongoing(episodes):
             self.logger.info("Skipping episodes for inactive or irregular Rinse show at %s", response.url)
@@ -267,16 +273,18 @@ class RinseEpisodesSpider(RinseChannelSpider):
                 continue
             yield scrapy.Request(
                 episode["fileUrl"], method="HEAD", meta={"dont_redirect": True},
-                callback=self.parse_audio, cb_kwargs={"show_id": show_id, "ep_date": ep_date},
+                callback=self.parse_audio,
+                cb_kwargs={"show_id": show_id, "ep_date": ep_date, "source_title": episode.get("title")},
             )
 
-    def parse_audio(self, response, show_id, ep_date):
+    def parse_audio(self, response, show_id, ep_date, source_title=None):
         content_type = response.headers.get(b"Content-Type", b"").split(b";", 1)[0].strip().lower()
         length = response.headers.get(b"Content-Length", b"")
         if response.status != 200 or content_type != b"audio/mpeg" or not length.isdigit() or not 1 <= int(length) <= 2_147_483_647:
             self.logger.warning("Missing Rinse MP3 or byte length at %s", response.url)
             return
-        yield EpisodeItem(show_id=show_id, ep_date=ep_date, mp3=response.url, file_size=int(length))
+        yield EpisodeItem(show_id=show_id, ep_date=ep_date, mp3=response.url,
+                          file_size=int(length), source_title=source_title)
 
 
 def show_artwork(response):

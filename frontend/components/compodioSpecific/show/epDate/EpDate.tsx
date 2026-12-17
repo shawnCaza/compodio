@@ -4,15 +4,17 @@ interface epDate{
 }
 
 function EpDate({dtStr}:epDate) {
-    // sanitize dtStr for ios
-    const ios_valid_dtStr = dtStr.replace(/-/g, '/');
-    var dt:Date = new Date(ios_valid_dtStr);
-    const opts: Intl.DateTimeFormatOptions = { weekday: 'long', year: 'numeric', month: 'short', day: 'numeric' };
-    const dtFormated = dt.toLocaleDateString('en-US', opts);
+    const calendarDate = /^\d{4}-\d{2}-\d{2}$/.test(dtStr);
+    const published = dtStr.endsWith('Z');
+    const date = new Date(calendarDate || published ? dtStr : dtStr.replace(/-/g, '/'));
+    const options: Intl.DateTimeFormatOptions = {
+        weekday: 'long', year: 'numeric', month: 'short', day: 'numeric',
+        timeZone: calendarDate ? 'UTC' : published ? 'America/Toronto' : undefined,
+    };
 
     return (
         <>
-            {dtFormated}
+            {date.toLocaleDateString('en-US', options)}
         </>
     )
 } 

@@ -1,6 +1,7 @@
 import paramiko
 
 import os
+import shlex
 import time
 import subprocess
 import tarfile
@@ -118,15 +119,18 @@ class Sync_helper:
 
     def remote_extract(self, ssh, file, location=None):
         print(f"extract {file} on server")
-        extract_cmd = f"tar -xzvf {file}"
+        extract_cmd = f"tar -xzvf {shlex.quote(file)}"
 
         if location:
-            extract_cmd += f" -C {location}"
+            extract_cmd += f" -C {shlex.quote(location)}"
         print(extract_cmd)
-        stdin, stdout, stderr = ssh.exec_command(extract_cmd)
-        outlines = stdout.readlines()
-        resp = "".join(outlines)
-        print(resp)
+        _, stdout, _ = ssh.exec_command(extract_cmd)
+        stdout.channel.set_combine_stderr(True)
+        output = stdout.read().decode(errors="replace")
+        status = stdout.channel.recv_exit_status()
+        if status != 0:
+            raise RuntimeError(f"Remote extraction of {file} failed (exit {status}):\n{output.strip()}")
+        print(output)
 
     def remote_import_table(self, ssh, file):
         # import sql to remote

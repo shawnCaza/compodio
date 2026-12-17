@@ -65,7 +65,8 @@ def archive_groups(response, now):
         local = published.astimezone(TORONTO)
         if len(audio) > 300 or local.fold:
             continue
-        groups[(key, title, link)].append((local.replace(tzinfo=None), audio, published))
+        episode_title = entry.css(".mediathek-entry-title").xpath("normalize-space(.)").get()
+        groups[(key, title, link)].append((local.replace(tzinfo=None), audio, published, episode_title))
     return groups
 
 
@@ -135,15 +136,15 @@ class BlauEpisodesSpider(BlauArchiveSpider):
         show = self.shows.get(key)
         if show is None:
             return
-        for ep_date, audio, published in recordings:
+        for ep_date, audio, published, source_title in recordings:
             if ep_date in self.known[show["id"]] or audio in self.seen_audio:
                 continue
             self.seen_audio.add(audio)
             self.known[show["id"]].add(ep_date)
             yield mp3_range_request(audio, self.parse_audio, show_id=show["id"], ep_date=ep_date,
-                                    recent=published > self.now - timedelta(hours=12))
+                                    recent=published > self.now - timedelta(hours=12), source_title=source_title)
 
-    def parse_audio(self, response, show_id, ep_date, recent):
+    def parse_audio(self, response, show_id, ep_date, recent, source_title=None):
         size = mp3_range_size(response)
         if size is None:
             return
@@ -155,4 +156,5 @@ class BlauEpisodesSpider(BlauArchiveSpider):
                 return
             if modified.tzinfo is None or modified > self.now - timedelta(minutes=15):
                 return
-        yield EpisodeItem(show_id=show_id, ep_date=ep_date, mp3=response.url, file_size=size)
+        yield EpisodeItem(show_id=show_id, ep_date=ep_date, mp3=response.url,
+                          file_size=size, source_title=source_title)

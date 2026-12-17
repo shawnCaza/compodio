@@ -59,17 +59,19 @@ function suggested_cards($db, $hash, $current)
     $audience = audience_scores($db, audience_seeds($history, $current), $hash);
     if ($hash) add_search_interests($db, $hash, $themes, $audience);
     $today = new DateTimeImmutable('today', new DateTimeZone('America/Toronto'));
-    $start = $today->modify('-90 days')->format('Y-m-d');
-    $end = $today->modify('+1 day')->format('Y-m-d');
+    $utc = new DateTimeZone('UTC');
+    $start = $today->modify('-90 days')->setTimezone($utc)->format('Y-m-d H:i:s');
+    $end = $today->modify('+1 day')->setTimezone($utc)->format('Y-m-d H:i:s');
     $expired = expired_audio_condition(time());
     $membership = curated_show_condition($expired);
+    $latest = latest_episode_id_sql('s.id');
+    $freshness = episode_freshness_sql('e');
     $rows = $db->query("SELECT s.id, $membership AS recommended,
         (SELECT JSON_ARRAYAGG(st.tag_id) FROM show_tags st WHERE st.show_id = s.id) AS tagIds
-        FROM shows s JOIN episodes e ON e.show_id = s.id
-        AND e.ep_date = (SELECT MAX(latest.ep_date) FROM episodes latest WHERE latest.show_id = s.id)
+        FROM shows s JOIN episodes e ON e.id = {$latest}
         LEFT JOIN show_images i ON i.show_id = s.id AND i.synched = 1
-        WHERE s.canonical_show_id IS NULL AND s.slug <> '' AND e.ep_date >= '$start' AND e.ep_date < '$end'
-        ORDER BY e.ep_date DESC, s.id DESC");
+        WHERE s.canonical_show_id IS NULL AND s.slug <> '' AND {$freshness} >= '$start' AND {$freshness} < '$end'
+        ORDER BY {$freshness} DESC, s.id DESC");
     $candidates = array_diff_key(array_column($rows->fetch_all(MYSQLI_ASSOC), null, 'id'), $history);
     $selected = select_suggestions($candidates, $audience, $themes, !$history && !$themes);
     if (!$selected) return [];

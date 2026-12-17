@@ -1,4 +1,5 @@
 import React from 'react';
+import Head from 'next/head';
 import ContentSection from '../components/generic/layout/ContentSection/contentSection';
 
   export default function About(){
@@ -6,6 +7,8 @@ import ContentSection from '../components/generic/layout/ContentSection/contentS
   
 
     return (
+      <>
+        <Head><title>About | compodio</title></Head>
         <ContentSection heading="About" tag='h1' centered={false} readingWidth={true}>
           <ContentSection heading="Simplifying Access to Community Radio Content" tag='h2' centered={false} readingWidth={true}>
             
@@ -22,5 +25,6 @@ import ContentSection from '../components/generic/layout/ContentSection/contentS
             </p>
           </ContentSection>
         </ContentSection>
+      </>
       );
 }

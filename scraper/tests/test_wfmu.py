@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 import unittest
 from scrapy.http import HtmlResponse, TextResponse, XmlResponse
-from radio_scrape.radio_scrape.spiders.wfmu import archive_notices, playlist_audio, programme_info, programme_codes
+from radio_scrape.radio_scrape.spiders.wfmu import archive_notices, broadcast_metadata, playlist_audio, programme_info, programme_codes
 
 
 class WfmuTests(unittest.TestCase):
@@ -9,9 +9,23 @@ class WfmuTests(unittest.TestCase):
         body = b'''<rss><channel><item><title>Broadcast</title><link>http://www.wfmu.org/listen.m3u?archive=298772&amp;show=171431</link><pubDate>Thu, 10 Dec 2026 09:35:37 -0500</pubDate></item></channel></rss>'''
         response = XmlResponse('https://wfmu.org/archivefeed/mp3/WA.xml', body=body)
         result = list(archive_notices(response, datetime(2026,12,10,17,tzinfo=timezone.utc)))
-        self.assertEqual(result, [(datetime(2026,12,10,9,35,37),'https://wfmu.org/listen.m3u?show=171431&archive=298772')])
+        self.assertEqual(len(result), 1)
+        notice = result[0]
+        self.assertEqual(notice.episode_date, datetime(2026, 12, 10, 9, 35, 37))
+        self.assertEqual(notice.published_at, datetime(2026, 12, 10, 14, 35, 37))
+        self.assertEqual(notice.audio_playlist, 'https://wfmu.org/listen.m3u?show=171431&archive=298772')
         self.assertEqual(list(archive_notices(response, datetime(2026,12,10,14,40,tzinfo=timezone.utc))), [])
         self.assertEqual(list(archive_notices(response.replace(body=body.replace(b'archive=298772',b'archive=298772&amp;starttime=5')),datetime(2026,12,10,17,tzinfo=timezone.utc))), [])
+
+    def test_playlist_can_supply_an_earlier_air_date_and_a_distinct_title(self):
+        response = HtmlResponse("https://www.wfmu.org/playlists/shows/171431", body=b"""
+            <h2>Wake with Clay Pigeon: Playlist from December 9, 2026</h2>
+            <b>December 9, 2026: A broadcast title</b>
+        """, encoding="utf-8")
+        self.assertEqual(broadcast_metadata(response, "RSS title"),
+                         (datetime(2026, 12, 9).date(), "A broadcast title"))
+        self.assertEqual(broadcast_metadata(response.replace(body=b"<h2>Other page</h2>"), "RSS title"),
+                         (None, "RSS title"))
 
     def test_only_single_station_published_audio_is_accepted(self):
         url = 'https://podcast.wfmu.org/kdb/mp3jump2010.mp3/0:6:34/0/WA/wa261210.mp3'

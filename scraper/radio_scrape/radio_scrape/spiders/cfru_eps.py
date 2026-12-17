@@ -2,6 +2,7 @@ import scrapy
 
 from datetime import datetime
 
+from radio_scrape.radio_scrape.episode_rotation import episode_requests
 from radio_scrape.radio_scrape.items import EpisodeItem
 from radio_scrape.radio_scrape.pipeline_definitions import episode_pipelines
 from radio_scrape.radio_scrape.scraper_MySQL import MySQL
@@ -23,11 +24,16 @@ class CfruEps(scrapy.Spider):
 
     def start_requests(self):
 
+        candidates = []
         for show in self.show_results:
-            yield scrapy.Request(
+            if not show["internal_link"]:
+                continue
+            request = scrapy.Request(
                 show["internal_link"],
                 meta={"id": show["canonical_show_id"] or show["id"], "original_show_id": show["id"] if show["canonical_show_id"] else None, "show_name": show["showName"]},
             )
+            candidates.append((show["id"], request))
+        yield from episode_requests(self, "cfru", candidates)
 
     def parse(self, response):
 
@@ -73,6 +79,7 @@ class CfruEps(scrapy.Spider):
                     current_episode["mp3"] = episode.xpath(".//a/@href").get()
                     current_episode["show_id"] = show_id
                     current_episode["ep_date"] = ep_date
+                    current_episode["source_title"] = title
                     if response.meta["original_show_id"]:
                         current_episode["original_show_id"] = response.meta["original_show_id"]
 

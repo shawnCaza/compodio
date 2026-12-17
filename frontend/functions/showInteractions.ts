@@ -30,17 +30,16 @@ export function recordSearch(term: string, client: QueryClient) {
 }
 
 function enqueue(payload: () => Promise<object | undefined>) {
-  // Serialize the cookie handshake and let the next page read completed writes.
+  // Let the first write establish the cookie before sending later interactions.
   pending = pending.then(async () => {
     const body = await payload();
     if (!body) return;
-    const send = () => fetch('/api/show-interactions', {
+    await fetch('/api/show-interactions', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
       keepalive: true,
     });
-    if ((await send()).status === 202) await send();
   }).catch(() => {
     // Tracking is best effort. Links and clipboard actions finish independently.
   });

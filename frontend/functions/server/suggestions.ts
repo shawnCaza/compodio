@@ -18,10 +18,11 @@ export function suggestionHandler(method: 'GET' | 'POST') {
         return res.status(403).end();
       }
     }
-    const token = req.cookies[cookieName] ?? '';
-    const recognized = /^[a-f0-9]{64}$/.test(token);
-    const hash = recognized ? createHash('sha256').update(token).digest('hex') : 'anonymous';
     try {
+      const cookie = req.cookies[cookieName] ?? '';
+      let token = /^[a-f0-9]{64}$/.test(cookie) ? cookie : '';
+      if (!token && method === 'POST') token = randomBytes(32).toString('hex');
+      const hash = token ? createHash('sha256').update(token).digest('hex') : 'anonymous';
       const base = process.env.INTERNAL_API_URI || process.env.NEXT_PUBLIC_API_URI;
       const url = new URL(`${base}/show_suggestions.php`);
       if (method === 'GET' && req.query.showId !== undefined) {
@@ -34,9 +35,8 @@ export function suggestionHandler(method: 'GET' | 'POST') {
         body: method === 'POST' ? JSON.stringify(req.body) : undefined,
         signal: AbortSignal.timeout(8000),
       });
-      if (method === 'POST' && (upstream.status === 202 || upstream.status === 204)) {
-        const value = recognized ? token : randomBytes(32).toString('hex');
-        res.setHeader('Set-Cookie', `${cookieName}=${value}; Path=/api; Max-Age=31536000; HttpOnly; SameSite=Lax${secure ? '; Secure' : ''}`);
+      if (method === 'POST' && upstream.status === 204) {
+        res.setHeader('Set-Cookie', `${cookieName}=${token}; Path=/api; Max-Age=31536000; HttpOnly; SameSite=Lax${secure ? '; Secure' : ''}`);
       }
       if (method === 'GET' && upstream.ok) return res.status(200).json(await upstream.json());
       return res.status(upstream.status).end();

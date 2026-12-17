@@ -3,31 +3,6 @@
 header('Content-type: application/rss+xml; charset=utf-8');
 // echo '<?xml-stylesheet type="text/css" href="/podcasting/includes/style/rss-style.css"
 
-function mysql2date($format, $date, $useGMT = false)
-{
-    // Adapted from WP - https://developer.wordpress.org/reference/functions/mysql2date/
-    if (empty($date)) {
-        return false;
-    }
-
-    $datetime = date_create($date, new DateTimeZone('America/Toronto'));
-
-    if (false === $datetime) {
-        return false;
-    }
-    if ($useGMT) {
-        $datetime->setTimezone(new DateTimeZone('GMT'));
-    }
-    return $datetime->format($format);
-}
-
-function get_human_date($date)
-{
-    // format date to "Sept 1, 2020 9AM"
-    $human_date = mysql2date('M j, Y', $date, false);
-    return $human_date;
-}
-
 if (isset($_GET['id'])) {
     require_once(PRIVATE_PATH . '/feed_queries.php');
     require_once(PRIVATE_PATH . '/episode_audio.php');
@@ -81,34 +56,15 @@ if (isset($_GET['id'])) {
         echo "<itunes:image href='{$show_image}'></itunes:image>";
     }
 
-    $current_ep_idx = 0;
-    $current_ep_part = 0;
-    $previous_ep_date = null;
-    $num_eps = count($episodes);
-
+    $episodes_per_day = array_count_values(array_map('episode_calendar_date', $episodes));
     foreach ($episodes as $ep) {
-        $ep_date_est_string = $ep['ep_date'];
-        $ep_date = mysql2date('D, d M Y H:i:s +0000', $ep_date_est_string, true);
-        // format date to "Sept 1, 2020 9AM"
-        $ep_human_date = get_human_date($ep_date_est_string);
-        $ep_human_date_with_hour = mysql2date('gA M j, Y', $ep_date_est_string);
-
-
-        // CFRU is an example of a site where 1 episode may have multiple mp3 files since they post everything in 1 hour segments and some shows are longer than 1 hour. For cases like this let's check for eps where $ep_date has the same year, month, and day as $previous_ep_date and specify part numbers.
-        if ($current_ep_idx > 0 && $ep_human_date == get_human_date($episodes[$current_ep_idx - 1]['ep_date'])) {
-            // Previous ep matches
-            $current_ep_part++;
-        } elseif ($current_ep_idx < $num_eps - 1 && $ep_human_date == get_human_date($episodes[$current_ep_idx + 1]['ep_date'])) {
-            //the next episode is a duplicate 
-            $current_ep_part = 1;
-        } else {
-            $current_ep_part = 0;
-        }
-
-        if ($current_ep_part > 0) {
-            $ep_title = $ep_human_date_with_hour;
-        } else {
-            $ep_title = $ep_human_date;
+        $ep_date = episode_rss_publication_date($ep);
+        $calendar_date = episode_calendar_date($ep);
+        $ep_title = '';
+        if ($calendar_date !== '') {
+            $clock = $ep['broadcast_time'] ?? ($ep['published_at'] === null ? substr($ep['ep_date'], 11) : '');
+            $date_label = new DateTimeImmutable(trim("{$calendar_date} {$clock}"), new DateTimeZone('UTC'));
+            $ep_title = $date_label->format($clock !== '' && $episodes_per_day[$calendar_date] > 1 ? 'gA M j, Y' : 'M j, Y');
         }
         if ($show['source'] === 'wwoz' && empty($ep['original_name']) && !empty($ep['broadcast_host'])) {
             $edition_host = htmlspecialchars($ep['broadcast_host'], ENT_QUOTES | ENT_XML1, 'UTF-8');
@@ -117,6 +73,9 @@ if (isset($_GET['id'])) {
 
         if (!empty($ep['original_name'])) {
             $ep_title = htmlspecialchars($ep['original_name'], ENT_QUOTES | ENT_XML1, 'UTF-8') . ' – ' . $ep_title;
+        }
+        if ($ep['source_title'] !== null) {
+            $ep_title = htmlspecialchars($ep['source_title'], ENT_QUOTES | ENT_XML1 | ENT_SUBSTITUTE | ENT_DISALLOWED, 'UTF-8');
         }
         $guid_slug = $ep['original_slug'] ?? $show['slug'];
         $ai_disclaimer = "[*** This description was auto-generated using AI. It's guaranteed to be *incorrect* on some level. We hope it's more useful than harmful. ***]";
@@ -140,8 +99,6 @@ if (isset($_GET['id'])) {
              </item>
              ";
 
-        $current_ep_idx++;
-        $previous_ep_human_date = $ep_date;
     }
 
     echo "</channel>

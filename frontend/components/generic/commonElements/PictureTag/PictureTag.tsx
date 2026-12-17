@@ -1,3 +1,4 @@
+import { useCallback } from 'react';
 import styles from './PictureTag.module.scss'
 
 interface PictureTagProps{
@@ -8,11 +9,16 @@ interface PictureTagProps{
     displaySizes: string,
     defaultImage: string,
     defaultWidth: number,
-    defaultHeight: number
+    defaultHeight: number,
+    onError?: () => void,
   }
 
 
-function PictureTag({loading, alt, imageSizes, baseUrl, displaySizes, defaultImage, defaultWidth, defaultHeight}:PictureTagProps) {
+function PictureTag({loading, alt, imageSizes, baseUrl, displaySizes, defaultImage, defaultWidth, defaultHeight, onError}:PictureTagProps) {
+        const checkImage = useCallback((image: HTMLImageElement | null) => {
+            // The request can fail before React hydrates a server-rendered card.
+            if (image?.complete && image.currentSrc && image.naturalWidth === 0) onError?.();
+        }, [onError]);
 
 
         let webpSrcSetArray = [];
@@ -27,7 +33,7 @@ function PictureTag({loading, alt, imageSizes, baseUrl, displaySizes, defaultIma
                 <picture >
                     <source srcSet={webpSrcSetArray.toString()} sizes={displaySizes} type="image/webp"/>
                     <source srcSet={jpgSrcSetArray.toString()} sizes={displaySizes} type="image/jpeg"/>
-                    <img className={styles.cardImg} src={defaultImage} alt={alt} loading={loading}  width={`${defaultWidth}px`} height={`${defaultHeight}px`} />
+                    <img ref={onError ? checkImage : undefined} onError={onError} className={styles.cardImg} src={defaultImage} alt={alt} loading={loading}  width={`${defaultWidth}px`} height={`${defaultHeight}px`} />
                 </picture>
             </>
         )
