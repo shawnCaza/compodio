@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { recordInteraction } from '../functions/showInteractions';
 
 export const favouritesStorageKey = 'compodio:favourites';
 
@@ -53,6 +54,7 @@ export const useFavouritesStore = create<FavouritesState>((set, get) => ({
       hasSeenNotice: state.hasSeenNotice || firstSave,
     };
     set({ ...saved, noticeOpen: state.noticeOpen || firstSave });
+    if (!isFavourite) recordInteraction(showId, 'subscribe');
     try {
       window.localStorage.setItem(favouritesStorageKey, JSON.stringify(saved));
     } catch {

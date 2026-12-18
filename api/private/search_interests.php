@@ -1,12 +1,17 @@
 <?php
 
-function record_tag_search($db, $hash, $tag, $submission)
+function tag_exists($db, $tag)
 {
-    if (!$tag || !is_string($submission) || !preg_match('/^[a-f0-9]{32}$/D', $submission)) return 400;
     $lookup = $db->prepare('SELECT id FROM all_tags WHERE id = ?');
     $lookup->bind_param('i', $tag);
     $lookup->execute();
-    if (!$lookup->get_result()->num_rows) return 404;
+    return $lookup->get_result()->num_rows > 0;
+}
+
+function record_tag_search($db, $hash, $tag, $submission)
+{
+    if (!$tag || !is_string($submission) || !preg_match('/^[a-f0-9]{32}$/D', $submission)) return 400;
+    if (!tag_exists($db, $tag)) return 404;
     if (!$hash) return 202;
     $stmt = $db->prepare('INSERT INTO tag_searches (browser_hash, submission_id, tag_id, last_seen)
         VALUES (UNHEX(?), UNHEX(?), ?, UTC_TIMESTAMP(6)) ON DUPLICATE KEY UPDATE last_seen = last_seen');

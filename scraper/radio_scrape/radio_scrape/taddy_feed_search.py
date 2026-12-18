@@ -235,7 +235,7 @@ def main():
             return run(MySQL(), session, headers)
     except mysql.connector.Error as error:
         if error.errno == 1146:
-            LOGGER.error("Taddy discovery table is missing. Apply db/05-taddy-show-checks.sql.")
+            LOGGER.error("Taddy discovery table taddy_show_checks is missing from the database.")
         else:
             LOGGER.error("Database error during Taddy discovery: %s", error)
         return 1

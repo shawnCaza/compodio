@@ -15,25 +15,39 @@ fi
 
 docker_process_sql < "${seed_file}"
 
-# Older complete exports recreate the episodes table.
-has_broadcast_host="$(docker_process_sql --batch --skip-column-names <<'SQL'
+# Older complete exports recreate these tables with earlier column definitions.
+for column_spec in \
+    "episodes broadcast_host VARCHAR(150)" \
+    "shows canonical_show_id INT UNSIGNED" \
+    "episodes original_show_id INT UNSIGNED" \
+    "episodes source_title TEXT" \
+    "episodes broadcast_date DATE" \
+    "episodes broadcast_time TIME" \
+    "episodes published_at DATETIME"; do
+    read -r table_name column_name column_type <<< "${column_spec}"
+    count="$(docker_process_sql --batch --skip-column-names <<SQL
 SELECT COUNT(*) FROM information_schema.columns
-WHERE table_schema = DATABASE() AND table_name = 'episodes' AND column_name = 'broadcast_host';
+WHERE table_schema = DATABASE() AND table_name = '${table_name}' AND column_name = '${column_name}';
 SQL
 )"
-if [[ "${has_broadcast_host}" == 0 ]]; then
-    docker_process_sql <<'SQL'
-ALTER TABLE episodes ADD COLUMN broadcast_host VARCHAR(150) DEFAULT NULL;
-SQL
-fi
-
-for column_spec in "shows canonical_show_id" "episodes original_show_id"; do
-    read -r table_name column_name <<< "${column_spec}"
-    count="$(docker_process_sql --batch --skip-column-names -e "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = '${table_name}' AND column_name = '${column_name}'")"
     if [[ "${count}" == 0 ]]; then
-        docker_process_sql -e "ALTER TABLE ${table_name} ADD COLUMN ${column_name} INT UNSIGNED DEFAULT NULL"
+        docker_process_sql -e "ALTER TABLE ${table_name} ADD COLUMN ${column_name} ${column_type} DEFAULT NULL"
     fi
 done
+
+supports_podcast_pages="$(docker_process_sql --batch --skip-column-names <<'SQL'
+SELECT COUNT(*) FROM information_schema.columns
+WHERE table_schema = DATABASE() AND table_name = 'ext_feed_links' AND column_name = 'feedType'
+    AND LOCATE('''podbean''', column_type) > 0 AND LOCATE('''soundcloud''', column_type) > 0;
+SQL
+)"
+if [[ "${supports_podcast_pages}" == 0 ]]; then
+    docker_process_sql <<'SQL'
+ALTER TABLE ext_feed_links
+    MODIFY COLUMN feedType ENUM('apple','apple_video','spotify','google','rss','podbean','soundcloud')
+        CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL;
+SQL
+fi
 
 # Legacy exports can contain station navigation text in WWOZ descriptions.
 docker_process_sql --default-character-set=utf8mb4 <<'WWOZ_DESCRIPTIONS_SQL'
@@ -48,3 +62,59 @@ SET `desc` = TRIM(REGEXP_REPLACE(`desc`, CONVERT(@wwoz_description_footer USING 
 WHERE source = 'wwoz'
     AND REGEXP_LIKE(`desc`, CONVERT(@wwoz_description_footer USING utf8mb4) COLLATE utf8mb4_general_ci, 'i');
 WWOZ_DESCRIPTIONS_SQL
+
+# Restore podcast links and remove shows from the retired WZBC source.
+docker_process_sql --default-character-set=utf8mb4 <<'SEED_CLEANUP_SQL'
+UPDATE shows
+SET ext_link = 'https://breezybreakfastradiohour.podbean.com/'
+WHERE source = 'cfru' AND showName = 'Breezy Breakfast Radio'
+    AND NULLIF(TRIM(ext_link), '') IS NULL;
+
+INSERT INTO ext_feed_links (show_id, link, feedType)
+SELECT id, 'https://breezybreakfastradiohour.podbean.com/', 'podbean'
+FROM shows
+WHERE source = 'cfru' AND showName = 'Breezy Breakfast Radio'
+ON DUPLICATE KEY UPDATE link = ext_feed_links.link;
+
+-- These CKUT show pages already exist in ext_link and identify the programs on SoundCloud.
+INSERT INTO ext_feed_links (show_id, link, feedType)
+SELECT id, ext_link, 'soundcloud'
+FROM shows
+WHERE source = 'ckut' AND canonical_show_id IS NULL AND (
+    (showName = 'In The Motherhood' AND ext_link = 'https://soundcloud.com/inthemotherhood')
+    OR (showName = 'Time Is 4 Clocks' AND ext_link = 'https://soundcloud.com/timeis4clocks')
+)
+ON DUPLICATE KEY UPDATE link = ext_feed_links.link;
+
+START TRANSACTION;
+
+UPDATE shows AS alias
+JOIN shows AS canonical ON canonical.id = alias.canonical_show_id
+SET alias.canonical_show_id = NULL
+WHERE canonical.source = 'wzbc' AND NOT (alias.source <=> 'wzbc');
+
+DELETE episodes FROM episodes
+JOIN shows ON shows.id = episodes.show_id
+WHERE shows.source = 'wzbc';
+
+DELETE episodes FROM episodes
+JOIN shows ON shows.id = episodes.original_show_id
+WHERE shows.source = 'wzbc';
+
+DELETE ext_feed_links FROM ext_feed_links JOIN shows ON shows.id = ext_feed_links.show_id
+WHERE shows.source = 'wzbc';
+
+DELETE show_tags FROM show_tags JOIN shows ON shows.id = show_tags.show_id
+WHERE shows.source = 'wzbc';
+
+DELETE show_interactions FROM show_interactions JOIN shows ON shows.id = show_interactions.show_id
+WHERE shows.source = 'wzbc';
+
+-- Older databases use MyISAM for show_images. Keep the show rows available if this needs a retry.
+DELETE show_images FROM show_images JOIN shows ON shows.id = show_images.show_id
+WHERE shows.source = 'wzbc';
+
+DELETE FROM shows WHERE source = 'wzbc';
+
+COMMIT;
+SEED_CLEANUP_SQL

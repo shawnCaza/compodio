@@ -51,7 +51,6 @@ from radio_scrape.radio_scrape.spiders.kool import KOOL_SETTINGS, KoolShowsSpide
 from radio_scrape.radio_scrape.spiders.bermudafunk import BERMUDAFUNK_SETTINGS, BermudafunkShowsSpider, BermudafunkEpisodesSpider
 from radio_scrape.radio_scrape.spiders.wfmu import WFMU_SETTINGS, WfmuShowsSpider, WfmuEpisodesSpider
 from radio_scrape.radio_scrape.spiders.threed import THREED_SETTINGS, ThreedShowsSpider, ThreedEpisodesSpider
-from radio_scrape.radio_scrape.spiders.wzbc import WZBC_SETTINGS, WzbcShowsSpider, WzbcEpisodesSpider
 from radio_scrape.radio_scrape.spiders.kzsu import (
     KZSU_SETTINGS,
     KzsuEpisodesSpider,
@@ -203,9 +202,6 @@ def crawl_stations(process, cjlo_only, wwoz_only=False, wwoz_programs=None):
         yield process.crawl(ThreedShowsSpider)
         yield deferLater(reactor, THREED_SETTINGS["DOWNLOAD_DELAY"], lambda: None)
         yield process.crawl(ThreedEpisodesSpider)
-        yield process.crawl(WzbcShowsSpider)
-        yield deferLater(reactor, WZBC_SETTINGS["DOWNLOAD_DELAY"], lambda: None)
-        yield process.crawl(WzbcEpisodesSpider)
         yield process.crawl(KzsuShowsSpider)
         yield deferLater(reactor, KZSU_SETTINGS["DOWNLOAD_DELAY"], lambda: None)
         yield process.crawl(KzsuEpisodesSpider)
