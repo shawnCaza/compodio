@@ -45,7 +45,6 @@ function ckut_probe_audio(string $url, int $timeout_ms): bool
     ]);
     $success = curl_exec($request);
     $status = curl_getinfo($request, CURLINFO_RESPONSE_CODE);
-    curl_close($request);
 
     return $success && $status === 206 && $bytes === 2
         && strcasecmp(trim(explode(';', $headers['content-type'] ?? '')[0]), 'audio/mpeg') === 0
@@ -76,7 +75,6 @@ function ckut_ready_audio_url(string $filename): ?string
         CURLOPT_FOLLOWLOCATION => false,
     ]);
     curl_exec($request);
-    curl_close($request);
 
     while (($timeout_ms = min(2500, $remaining_ms())) > 0) {
         $probe_started = hrtime(true);

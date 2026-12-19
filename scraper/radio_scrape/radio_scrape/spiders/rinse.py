@@ -8,6 +8,7 @@ from zoneinfo import ZoneInfo
 import scrapy
 from w3lib.url import safe_url_string
 
+from radio_scrape.radio_scrape.description_format import format_description, plain_description
 from radio_scrape.radio_scrape.episode_rotation import episode_requests, invalid_archive
 from radio_scrape.radio_scrape.items import EpisodeItem, ShowItem
 from radio_scrape.radio_scrape.pipeline_definitions import episode_pipelines, show_pipelines
@@ -111,7 +112,14 @@ def show_archive(response, slug, channel="uk", station_timezone=LONDON):
         for entry in page_entries(value):
             entry_slug = entry.get("slug")
             if entry["__typename"] == "show_Entry" and entry_slug == slug and entry.get("title"):
-                show = show or entry
+                if show is None:
+                    show = dict(entry)
+                else:
+                    # Flight records can contain multiple projections of the same
+                    # show. A sparse first occurrence must not hide later prose.
+                    for key, value in entry.items():
+                        if value and not show.get(key):
+                            show[key] = value
             if entry["__typename"] != "episode_Entry" or entry_slug not in visible_episodes:
                 continue
             if entry.get("isRebroadcast") or not entry.get("fileUrl"):
@@ -128,6 +136,63 @@ def show_archive(response, slug, channel="uk", station_timezone=LONDON):
                 episodes.setdefault(ep_date, entry)
 
     return show, sorted(episodes.items(), reverse=True)
+
+
+def show_description(response, show):
+    extract = show.get("extract")
+    if isinstance(extract, str) and plain_description(extract):
+        return plain_description(extract)
+
+    # The station renders longer programme/artist biographies under About.
+    # Only take prose in that section, not releases, genres, or episode notes.
+    for heading in response.xpath(
+        '//*[self::h2 or self::h3 or self::h4][normalize-space(.)="About"]'
+    ):
+        paragraphs = []
+        for sibling in heading.xpath("following-sibling::*"):
+            if sibling.root.tag in {"h1", "h2", "h3", "h4", "h5", "h6"} or sibling.css(
+                "h1, h2, h3, h4, h5, h6"
+            ):
+                break
+            if sibling.root.tag == "p":
+                paragraphs.append(sibling)
+            elif sibling.root.tag == "div":
+                paragraphs.extend(sibling.css("p"))
+        prose = []
+        for paragraph in paragraphs:
+            # Ignore metadata embedded inside About (not just sections after it).
+            if paragraph.xpath("ancestor-or-self::*[@hidden or @aria-hidden='true' or self::nav or self::aside or self::footer]"):
+                continue
+            if any(
+                re.match(r"^(?:genres?|themes?|tags?|categor(?:y|ies)|hosts?|social|links?)(?:[-_]|$)", name, re.I)
+                for element in paragraph.xpath("ancestor-or-self::*")
+                for name in element.attrib.get("class", "").split()
+            ):
+                continue
+            if paragraph.xpath(".//a") and not paragraph.xpath(".//text()[normalize-space() and not(ancestor::a)]"):
+                continue
+            text = format_description([paragraph])
+            if not text or re.match(
+                r"^(?:(?:genres?|themes?|tags?|categor(?:y|ies)|hosts?)\s*:|hosted by\b|presented by\b)", text, re.I
+            ):
+                continue
+            prose.append(text)
+        if prose:
+            return "\n\n".join(prose)
+    return ""
+
+
+def show_hosts(show):
+    """Use explicit host fields only; the show title need not be a person."""
+    hosts = show.get("hosts") or show.get("host") or []
+    if not isinstance(hosts, list):
+        hosts = [hosts]
+    names = []
+    for host in hosts:
+        name = (host.get("name") or host.get("title")) if isinstance(host, dict) else host
+        if isinstance(name, str) and name.strip():
+            names.append(" ".join(name.split()))
+    return ", ".join(dict.fromkeys(names))[:150] or None
 
 
 def existing_show_names(db, source=SOURCE):
@@ -220,8 +285,8 @@ class RinseShowsSpider(RinseChannelSpider):
             showName=show["title"],
             source=self.source,
             img=show_artwork(response),
-            desc=show.get("extract") or "",
-            host=None,
+            desc=show_description(response, show),
+            host=show_hosts(show),
             internal_link=response.url,
             ext_link=None,
             email=None,

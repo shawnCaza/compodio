@@ -1,8 +1,109 @@
+import re
 import scrapy
 from radio_scrape.radio_scrape.description_format import format_description
 from radio_scrape.radio_scrape.items import ShowItem
 from radio_scrape.radio_scrape.pipeline_definitions import show_pipelines
-from lxml import etree
+
+
+DESCRIPTION_WRAPPERS = {"page", "section", "layoutArea", "column"}
+NON_DESCRIPTION = re.compile(
+    r"^(?:host(?:ed)?\s+by\b|hosts?\s*:|present(?:ed)?\s+by\b|"
+    r"contact\b|e-?mail\b|website\b|follow\s+us\b|social\s+media\b|"
+    r"archives?\b|schedule\b|genres?\s*:|categor(?:y|ies)\s*:|themes?\s*:|"
+    r"tags?\s*:|(?:listen|tune in)\s+(?:live|now|at|on)\b)\s*",
+    re.IGNORECASE,
+)
+METADATA_CLASS = re.compile(
+    r"^(?:hosts?|presenters?|genres?|categor(?:y|ies)|themes?|tags?|"
+    r"show[-_]time|schedule|links?|social|contact|email|widget|player|"
+    r"navigation|button|hidden)(?:[-_]|$)", re.IGNORECASE,
+)
+HOST_LABEL = re.compile(r"^(?:hosted\s+by\b|hosts?\s*:)\s*", re.IGNORECASE)
+
+
+def hidden_markup(element):
+    style = element.attrib.get("style", "")
+    return (
+        "hidden" in element.attrib
+        or element.attrib.get("aria-hidden", "").lower() == "true"
+        or re.search(r"(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)\b", style, re.I)
+    )
+
+
+def non_prose_markup(element):
+    return hidden_markup(element) or any(
+        METADATA_CLASS.match(name) for name in element.attrib.get("class", "").split()
+    )
+
+
+def description_blocks(container):
+    """Walk only the known prose structures within CFRU's description box."""
+    for child in container.xpath("./*"):
+        if non_prose_markup(child):
+            continue
+        tag = child.root.tag
+        if tag == "p":
+            yield child
+        elif tag == "div":
+            classes = set(child.attrib.get("class", "").split())
+            direction = child.attrib.get("dir")
+            if classes and not classes <= DESCRIPTION_WRAPPERS:
+                continue
+            if not classes and direction not in {"auto", "ltr", "rtl"}:
+                continue
+            if child.xpath("./p | ./div"):
+                yield from description_blocks(child)
+            elif direction in {"auto", "ltr", "rtl"}:
+                yield child
+
+
+def cfru_description(show):
+    paragraphs = []
+    for container in show.css("div.description"):
+        if non_prose_markup(container):
+            continue
+        for block in description_blocks(container):
+            # Permit inline typography, but not embedded widgets/navigation.
+            if block.xpath(".//*[not(self::span or self::b or self::strong or self::i "
+                           "or self::em or self::u or self::br or self::a or self::small "
+                           "or self::sup or self::sub or self::s)]"):
+                continue
+            if any(non_prose_markup(element) for element in block.xpath(".//*")):
+                continue
+            value = format_description([block])
+            if not value or "http" in value.lower() or NON_DESCRIPTION.match(value) or re.fullmatch(
+                r"(?:www\.\S+|\S+@\S+\.\S+)", value, re.IGNORECASE
+            ):
+                continue
+            # A standalone anchor is a link, not descriptive prose.
+            if block.xpath(".//a") and not block.xpath(
+                ".//text()[normalize-space() and not(ancestor::a)]"
+            ):
+                continue
+            # A <br>-separated metadata label isn't part of a prose paragraph.
+            lines = [line for line in value.splitlines() if not NON_DESCRIPTION.match(line)]
+            value = "\n".join(lines).strip()
+            if value and value not in paragraphs:
+                paragraphs.append(value)
+    return "\n\n".join(paragraphs)
+
+
+def cfru_hosts(show):
+    """Use the dedicated station host field, not names mentioned in prose."""
+    names = []
+    for element in show.css("div.hosts"):
+        if hidden_markup(element):
+            continue
+        value = format_description([element], omit=[
+            child for child in element.xpath(".//*") if hidden_markup(child) or any(
+                METADATA_CLASS.match(name) and not re.match(r"^(?:hosts?|presenters?)(?:[-_]|$)", name, re.I)
+                for name in child.attrib.get("class", "").split()
+            )
+        ])
+        value = HOST_LABEL.sub("", " ".join(value.split())).strip(" :")
+        if value and value.lower() != "hosted by" and value not in names:
+            names.append(value)
+    return ", ".join(names)[:150] or None
 
 
 class CfruShowsSpider(scrapy.Spider):
@@ -19,7 +120,7 @@ class CfruShowsSpider(scrapy.Spider):
             "BBC News",
             "Rebroadcast",
         ]
-        existing_show_names = set()
+        shows = {}
 
         for day_column in response.css("div.schedule-day"):
             for show in day_column.css("div.schedule-showWrapper"):
@@ -31,33 +132,17 @@ class CfruShowsSpider(scrapy.Spider):
                 ).get()
 
                 if (
-                    all(
+                    current_show["showName"] and all(
                         skip_show not in current_show["showName"]
                         for skip_show in shows_to_skip
                     )
-                    and current_show["showName"] not in existing_show_names
                 ):
-                    existing_show_names.add(current_show["showName"])
                     current_show["img"] = show.xpath(
                         ".//div[@class='show_image']/img/@src"
                     ).get()
 
-                    # Include paragraphs and direct auto-direction divs without nested paragraphs.
-                    desc_paragraphs = show.xpath(
-                        ".//div[@class='description']"
-                        "/*[self::p or (self::div and @dir='auto' and not(.//p))]"
-                    )
-                    current_show["desc"] = format_description(
-                        p for p in desc_paragraphs
-                        if p.xpath("./text()").get(default="").strip()
-                        and "http" not in p.xpath("string(.)").get()
-                    )
-                    current_show["host"] = (
-                        show.xpath(".//div[@class='hosts']/text()")
-                        .get()
-                        .replace("hosted by", "")
-                        .strip()
-                    )
+                    current_show["desc"] = cfru_description(show)
+                    current_show["host"] = cfru_hosts(show)
                     current_show["internal_link"] = show.xpath(
                         ".//div[@class='links']/a[text()='archives']/@href"
                     ).get()
@@ -66,7 +151,7 @@ class CfruShowsSpider(scrapy.Spider):
                     ).get()
                     current_show["email"] = (
                         show.xpath(".//div[@class='links']/a[text()='email']/@href")
-                        .get()
+                        .get(default="")
                         .replace("mailto:", "")
                     )
                     current_show["source"] = "cfru"
@@ -74,7 +159,14 @@ class CfruShowsSpider(scrapy.Spider):
                         60 * 60
                     )  # all eps are broken into 1hr segments
 
-                    yield current_show
+                    previous = shows.setdefault(current_show["showName"], current_show)
+                    # Repeated schedule slots may have different metadata. Keep the
+                    # first slot, but fill missing fields from subsequent slots.
+                    for field in ("desc", "host", "img", "ext_link", "email"):
+                        if not previous.get(field) and current_show.get(field):
+                            previous[field] = current_show[field]
+
+        yield from shows.values()
 
     {
         # <div class="category-box category_15 showtime" style="height:70.450097847358px ">

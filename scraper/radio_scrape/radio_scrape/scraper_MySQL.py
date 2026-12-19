@@ -151,7 +151,7 @@ class MySQL:  # ------------------------------------------------------
         query = """INSERT INTO shows (`showName`, `source`, `img`, `desc`, `host`, `internal_link`, `ext_link`, `email`, `duration`, `slug`)
                  VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) as new
                  ON DUPLICATE KEY UPDATE
-                `showName` = new.`showName`, `source` = new.`source`, `img` = new.`img`, `desc` = new.`desc`, `host` = new.`host`, `internal_link` = new.`internal_link`, `ext_link` = COALESCE(NULLIF(TRIM(new.`ext_link`), ''), shows.`ext_link`), `email` = new.`email`, `duration` = new.`duration`, `slug` = new.`slug`;
+                `showName` = new.`showName`, `source` = new.`source`, `img` = new.`img`, `desc` = COALESCE(NULLIF(TRIM(new.`desc`), ''), shows.`desc`), `host` = new.`host`, `internal_link` = new.`internal_link`, `ext_link` = COALESCE(NULLIF(TRIM(new.`ext_link`), ''), shows.`ext_link`), `email` = new.`email`, `duration` = new.`duration`, `slug` = new.`slug`;
                 """
         # print("""INSERT INTO shows (showName, source, img, desc, host, internal_link, ext_link, email) VALUES ('%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s')""" % (show['showName'], show['source'], show['img'], show['desc'], show['host'], show['internal_link'], show['ext_link'], show['email']))
 

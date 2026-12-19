@@ -1,12 +1,13 @@
 from collections import defaultdict
 from datetime import datetime, timedelta
 import re
-from urllib.parse import quote, unquote, urlencode
+from urllib.parse import quote, unquote, urlencode, urlsplit
 from zoneinfo import ZoneInfo
 
 import scrapy
 
 from radio_scrape.radio_scrape.archive_audio import mp3_range_request, mp3_range_size
+from radio_scrape.radio_scrape.description_format import format_description
 from radio_scrape.radio_scrape.items import EpisodeItem, ShowItem
 from radio_scrape.radio_scrape.pipeline_definitions import episode_pipelines, show_pipelines
 from radio_scrape.radio_scrape.scraper_MySQL import MySQL
@@ -148,17 +149,60 @@ class WcbnShowsSpider(scrapy.Spider):
             path = match.get("url") or ""
             official_show = SCHEDULED_SHOW.fullmatch(path)
             host = match.get("text") if official_show else None
-            yield ShowItem(
+            item = ShowItem(
                 showName=current.get("showName", match.get("title") or title)[:250],
                 img=current.get("img"),
                 source=SOURCE,
                 desc=current.get("desc") or "",
-                host=(host or (next(iter(hosts)) if len(hosts) == 1 else ""))[:150] or None,
+                # Retain a previously recorded programme host list rather than
+                # replacing it with a single scheduled broadcast's presenter.
+                host=(current.get("host") or host or (next(iter(hosts)) if len(hosts) == 1 else ""))[:150] or None,
                 internal_link=f"{SCHEDULE_ORIGIN}{path}" if official_show else current.get("internal_link") or ARCHIVE_URL,
                 ext_link=current.get("ext_link"),
                 email=current.get("email"),
                 duration=RECORDING_SECONDS,
             )
+            url = urlsplit(item["internal_link"])
+            if (url.scheme, url.netloc) == ("https", "spinitron.com") and SCHEDULED_SHOW.fullmatch(url.path) and not (url.query or url.fragment) and (
+                not item["desc"].strip() or not (current.get("host") or "").strip()
+            ):
+                yield scrapy.Request(
+                    item["internal_link"], self.parse_show, errback=self.show_failed,
+                    cb_kwargs={"item": item},
+                )
+            else:
+                yield item
+
+    def parse_show(self, response, item):
+        # Spinitron lists individual broadcast notes below the show header.
+        # Do not collect descriptions or DJs from those playlist cards.
+        url = urlsplit(response.url)
+        if (url.scheme, url.netloc) == ("https", "spinitron.com") and SCHEDULED_SHOW.fullmatch(url.path):
+            for head in response.css(".head:not(.playlist)"):
+                title = head.css(".show-title, h1, h2, h3").xpath("string(.)").getall()
+                if not any(show_key(t) == show_key(item["showName"]) for t in title):
+                    continue
+                description = format_description(
+                    head.css(".description"),
+                    omit=head.css(".description .category, .description .genre, .description .genres, "
+                                  ".description .tags, .description .theme, .description .with"),
+                )
+                if description:
+                    item["desc"] = description
+                hosts = list(dict.fromkeys(
+                    " ".join(link.xpath("string(.)").get(default="").split())
+                    for link in head.css('a[href^="/WCBN/dj/"]')
+                    if not link.xpath('ancestor::*[contains(concat(" ", normalize-space(@class), " "), " description ") '
+                                      'or contains(concat(" ", normalize-space(@class), " "), " playlist ")]')
+                ))
+                if any(hosts):
+                    item["host"] = ", ".join(filter(None, hosts))[:150]
+                break
+        yield item
+
+    def show_failed(self, failure):
+        self.logger.warning("Unable to read WCBN show page: %s", failure.value)
+        yield failure.request.cb_kwargs["item"]
 
 
 class WcbnEpisodesSpider(scrapy.Spider):

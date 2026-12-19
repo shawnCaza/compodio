@@ -118,3 +118,15 @@ DELETE FROM shows WHERE source = 'wzbc';
 
 COMMIT;
 SEED_CLEANUP_SQL
+
+# Backfill researched AI descriptions after restoring older exports. The SQL
+# rechecks that a show has neither an original description nor an external site.
+if [[ -f /seed-data/03-ai-show-descriptions.sql ]]; then
+    docker_process_sql --default-character-set=utf8mb4 < /seed-data/03-ai-show-descriptions.sql
+fi
+
+# Restore the AI summaries and verified external links for described shows.
+# The backfill matches original show IDs, sources and slugs and is non-overwriting.
+if [[ -f /seed-data/04-ai-summaries-existing-descriptions.sql ]]; then
+    docker_process_sql --default-character-set=utf8mb4 < /seed-data/04-ai-summaries-existing-descriptions.sql
+fi

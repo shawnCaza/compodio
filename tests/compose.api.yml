@@ -1,0 +1,68 @@
+services:
+  api:
+    build: ../api
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DB_HOST: db
+      DB_USER: api_test
+      DB_PASSWORD: api_test
+      DB_NAME: api_test
+      DB_PORT: 3306
+      PUBLIC_FEED_URL: http://localhost/feed
+      CKUT_MEDIA_ORIGIN: http://localhost
+      CKUT_MEDIA_SHOWS: fixture-radio
+      RSS_GA_MEASUREMENT_ID: test
+      RSS_GA_API_SECRET: test
+    volumes:
+      - .:/tests:ro
+      - ./fixtures/upstream.conf:/etc/apache2/sites-enabled/upstream.conf:ro
+    command:
+      - /bin/sh
+      - -ec
+      - |
+        openssl req -quiet -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=archives.ckut.ca \
+          -addext 'subjectAltName=DNS:archives.ckut.ca,DNS:www.google-analytics.com' \
+          -addext 'basicConstraints=critical,CA:FALSE' \
+          -keyout /tmp/upstream.key -out /tmp/upstream.crt
+        a2enmod ssl
+        install -o www-data -m 0644 /dev/null /tmp/api-php.log
+        cat > /usr/local/etc/php/conf.d/api-tests.ini <<'EOF'
+        error_reporting = E_ALL
+        display_errors = Off
+        log_errors = On
+        error_log = /tmp/api-php.log
+        curl.cainfo = /tmp/upstream.crt
+        EOF
+        exec apache2-foreground
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://localhost/index.html"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+    networks:
+      default:
+        aliases:
+          - archives.ckut.ca
+          - www.google-analytics.com
+
+  db:
+    image: mysql:8.0
+    environment:
+      MYSQL_ROOT_PASSWORD: api_test_root
+      MYSQL_DATABASE: api_test
+      MYSQL_USER: api_test
+      MYSQL_PASSWORD: api_test
+    volumes:
+      - ../db/01-schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+      - ./fixtures/api.sql:/docker-entrypoint-initdb.d/02-fixtures.sql:ro
+    healthcheck:
+      test: ["CMD", "mysql", "-h127.0.0.1", "-uapi_test", "-papi_test", "api_test", "-e", "SELECT id FROM shows WHERE id = 101"]
+      interval: 2s
+      timeout: 2s
+      retries: 45
+
+networks:
+  default:
+    internal: true

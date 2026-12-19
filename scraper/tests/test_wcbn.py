@@ -38,10 +38,43 @@ class WcbnTests(unittest.TestCase):
             {"title": "Just Folkin' Around", "url": "/WCBN/show/248608/Just-Folkin-Around", "text": "rotating hosts"},
             {"title": "Automation", "data": {"category": "Robot"}},
         ]
-        item, = WcbnShowsSpider().show_items(shows, {}, events)
+        spider = WcbnShowsSpider()
+        request, = spider.show_items(shows, {}, events)
+        item, = spider.parse_show(HtmlResponse(request.url, encoding="utf-8", body="""
+            <div class="head show">
+              <h3>Just Folkin' Around</h3>
+              <div class="category">Specialty</div>
+              <div class="with">With <a href="/WCBN/dj/3/A">A</a> and <a href="/WCBN/dj/4/B">B</a></div>
+              <div class="description"><p>Folk music and interviews.</p>
+                <div class="genre">Folk</div><div class="with"><a href="/WCBN/dj/6/Guest">Guest</a></div>
+              </div>
+            </div>
+            <div class="head playlist"><div class="description">Episode notes</div>
+              <a href="/WCBN/dj/5/Guest">Guest</a>
+            </div>
+        """), **request.cb_kwargs)
         self.assertEqual(item["showName"], "Just Folkin' Around")
         self.assertEqual(item["internal_link"], "https://spinitron.com/WCBN/show/248608/Just-Folkin-Around")
         self.assertIsNone(item["img"])
+        self.assertEqual(item["desc"], "Folk music and interviews.")
+        self.assertEqual(item["host"], "A, B")
+
+    def test_missing_show_description_falls_back_without_using_episode_notes(self):
+        spider = WcbnShowsSpider()
+        shows = {"example": ("Example", {"DJ"})}
+        events = [{"title": "Example", "url": "/WCBN/show/123/Example", "text": "DJ"}]
+        request, = spider.show_items(shows, {}, events)
+        item, = spider.parse_show(HtmlResponse(request.url, body="""
+            <div class="head show"><h3>Example</h3><div class="category">Jazz</div></div>
+            <div class="head playlist"><div class="description">Today's guest</div></div>
+        """, encoding="utf-8"), **request.cb_kwargs)
+        self.assertEqual(item["desc"], "")
+        self.assertEqual(item["host"], "DJ")
+        existing, = spider.show_items(shows, {"example": {"desc": "Existing prose", "host": "A, B"}}, events)
+        self.assertEqual(existing["desc"], "Existing prose")
+        self.assertEqual(existing["host"], "A, B")
+        missing_host, = spider.show_items(shows, {"example": {"desc": "Existing prose"}}, events)
+        self.assertEqual(missing_host.url, request.url)
 
     def test_only_verified_range_response_sets_enclosure_length(self):
         url = "https://floyd.wcbn.org/listen/test.mp3"

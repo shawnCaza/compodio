@@ -83,5 +83,4 @@ function trackFeedRequest($feedName, $userAgent, $ipAddress)
 
     // Log the real response
     error_log("GA Response: " . ($response ?: 'Empty response (expected for successful GA hits)'));
-    curl_close($ch);
 }

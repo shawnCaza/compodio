@@ -31,7 +31,7 @@ if (isset($_GET['id'])) {
     $use_ckut_redirect = $show['source'] === 'ckut' && ckut_redirect_enabled($show['slug']);
 
     require_once(PRIVATE_PATH . '/google_analyitics_feed_tracking.php');
-    trackFeedRequest($show_name, $_SERVER['HTTP_USER_AGENT'], $_SERVER['REMOTE_ADDR']);
+    trackFeedRequest($show_name, $_SERVER['HTTP_USER_AGENT'] ?? '', $_SERVER['REMOTE_ADDR']);
 
     ob_start();
     if ($rolling_archive) {
